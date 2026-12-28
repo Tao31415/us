@@ -1,0 +1,15 @@
+---
+interface Props {
+  tags: string[];
+  target: string;
+}
+
+const { tags, target } = Astro.props;
+---
+
+<div class="filter-list" data-filter-target={target} role="group" aria-label="按标签筛选">
+  <button class="filter-btn" type="button" data-filter="" aria-pressed="true">全部</button>
+  {tags.map((tag) => (
+    <button class="filter-btn" type="button" data-filter={tag} aria-pressed="false">{tag}</button>
+  ))}
+</div>

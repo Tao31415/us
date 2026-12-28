@@ -1,0 +1,70 @@
+---
+import { albums } from '../lib/albums';
+import { photoMedia } from '../lib/media';
+import site from '../data/site.json';
+import TagFilter from './TagFilter.astro';
+
+interface Props {
+  overlap?: boolean;
+}
+
+const { overlap = false } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const items = albums.map((album, i) => {
+  const coverName = album.cover ?? album.photos[0]?.file;
+  const media = coverName ? photoMedia(album.slug, coverName) : undefined;
+  return {
+    ...album,
+    index: i,
+    coverSrc: media ? `${base}${media.thumb}` : null,
+    placeholder: media?.placeholder ? `${base}${media.placeholder}` : null,
+    width: media?.thumbWidth,
+    height: media?.thumbHeight,
+    count: album.photos.length,
+  };
+});
+const tags = [...new Set(albums.flatMap((album) => album.tags ?? []))];
+const photoCount = albums.reduce((sum, album) => sum + album.photos.length, 0);
+---
+
+<section class:list={['section', { 'section--overlap': overlap }]} id="albums" aria-labelledby="albums-title">
+  <div class="section-topline">
+    <h2 class="eyebrow" id="albums-title"><span>01</span> — {site.albumsHeading ?? '相册'}</h2>
+    <p class="section-note">{albums.length} 本 · {photoCount} 张</p>
+  </div>
+
+  {tags.length > 0 && <TagFilter tags={tags} target="album-grid" />}
+
+  <div class="album-grid" id="album-grid" data-scroll-row role="region" aria-label="相册横向预览" tabindex="0">
+    {items.map((album) => (
+      <a
+        class="album-card"
+        style={`--card-order:${album.index}`}
+        href={`${base}albums/${album.slug}/`}
+        data-tags={(album.tags ?? []).join(',')}
+        aria-label={`${album.title}，共 ${album.count} 张照片`}
+      >
+        <div class="album-card-cover" transition:name={`album-${album.slug}`}>
+          {album.coverSrc && (
+            <img
+              src={album.coverSrc}
+              alt={album.title}
+              width={album.width}
+              height={album.height}
+              loading="lazy"
+              decoding="async"
+              style={album.placeholder ? `background-image:url(${album.placeholder})` : undefined}
+            />
+          )}
+        </div>
+        <div class="album-card-body">
+          <div class="album-card-meta">
+            <span>{album.no ?? ''}{album.no && album.date ? ' · ' : ''}{album.date ?? ''}</span>
+            <span>{album.count} 张</span>
+          </div>
+          <h3>{album.title}</h3>
+        </div>
+      </a>
+    ))}
+  </div>
+</section>

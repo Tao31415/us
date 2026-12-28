@@ -1,0 +1,156 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { albums } from '../../lib/albums';
+import { photoMedia } from '../../lib/media';
+import site from '../../data/site.json';
+
+const base = import.meta.env.BASE_URL;
+
+export function getStaticPaths() {
+  return albums.map((album, i) => ({
+    params: { slug: album.slug },
+    props: {
+      album,
+      next: albums[(i + 1) % albums.length],
+    },
+  }));
+}
+
+const { album, next } = Astro.props;
+const nextAlbum = next && next.slug !== album.slug ? next : null;
+const photos = album.photos.map((photo) => ({
+  ...photo,
+  ...(photoMedia(album.slug, photo.file) ?? {}),
+}));
+const coverFile = album.cover ?? photos[0]?.file;
+const initialIndex = Math.max(
+  0,
+  photos.findIndex((photo) => photo.file === coverFile),
+);
+const [firstPhoto, ...restPhotos] = photos;
+
+const srcsetOf = (photo: (typeof photos)[number]) =>
+  photo.thumb && photo.large
+    ? `${base}${photo.thumb} ${photo.thumbWidth}w, ${base}${photo.large} ${photo.width}w`
+    : undefined;
+
+const placeholderOf = (photo: (typeof photos)[number]) =>
+  photo.placeholder ? `background-image:url(${base}${photo.placeholder})` : undefined;
+---
+
+<BaseLayout title={`${album.title} · ${site.title}`} description={album.description || undefined} showHeader={false}>
+  <nav class="detail__nav" aria-label="相册导航">
+    <a href={base}>← 返回</a>
+    {nextAlbum && (
+      <a href={`${base}albums/${nextAlbum.slug}/`} data-transition="next">下一个相册：{nextAlbum.title} →</a>
+    )}
+  </nav>
+
+  <div id="album-gallery">
+    {photos.length > 0 && (
+      <section
+        class="detail__hero"
+        data-album-hero
+        data-interval={site.hero?.intervalMs ?? 5000}
+        aria-label={`${album.title} 照片轮播`}
+      >
+        <div class="detail__hero-media" aria-live="off">
+          {photos.map((photo, i) => (
+            <div
+              class:list={[
+                'detail__hero-slide',
+                {
+                  'is-active': i === initialIndex,
+                  'detail__hero-slide--portrait': (photo.aspect ?? 1) < 0.9,
+                },
+              ]}
+              data-large={`${base}${photo.large}`}
+              data-caption={photo.caption ?? ''}
+              aria-hidden={i === initialIndex ? 'false' : 'true'}
+              transition:name={i === initialIndex ? `album-${album.slug}` : undefined}
+            >
+              {(photo.aspect ?? 1) < 0.9 && (
+                <img
+                  class="detail__hero-backdrop"
+                  data-large-src
+                  src={i === initialIndex && photo.large ? `${base}${photo.large}` : undefined}
+                  width={photo.width}
+                  height={photo.height}
+                  alt=""
+                  aria-hidden="true"
+                  loading={i === initialIndex ? 'eager' : 'lazy'}
+                  decoding="async"
+                />
+              )}
+              <img
+                class="detail__hero-img"
+                data-large-src
+                src={i === initialIndex && photo.large ? `${base}${photo.large}` : undefined}
+                width={photo.width}
+                height={photo.height}
+                alt={photo.alt ?? photo.caption ?? ''}
+                aria-hidden={photo.alt ?? photo.caption ? undefined : 'true'}
+                loading={i === initialIndex ? 'eager' : 'lazy'}
+                decoding={i === initialIndex ? 'sync' : 'async'}
+                fetchpriority={i === initialIndex ? 'high' : 'low'}
+                style={placeholderOf(photo)}
+              />
+            </div>
+          ))}
+        </div>
+        <div class="detail__hero-text">
+          <p class="eyebrow"><span>{album.no ?? ''}</span>{album.no && album.date ? ' · ' : ''}{album.date ?? ''}</p>
+          <h1 class="detail__title">{album.title}</h1>
+          {album.description && <p class="detail__desc">{album.description}</p>}
+        </div>
+        <figcaption class="detail__caption" data-hero-caption>{photos[initialIndex]?.caption ?? ''}</figcaption>
+      </section>
+    )}
+
+    {/* 首图不在下方网格里，补一个隐藏入口让 PhotoSwipe 图库保持完整原序 */}
+    {firstPhoto?.large && (
+      <a
+        class="sr-only"
+        href={`${base}${firstPhoto.large}`}
+        data-pswp
+        data-pswp-width={firstPhoto.width}
+        data-pswp-height={firstPhoto.height}
+        data-caption={firstPhoto.caption ?? ''}
+        aria-hidden="true"
+        tabindex="-1"
+      ></a>
+    )}
+
+    <div class="detail__gallery">
+      {restPhotos.map((photo) => (
+        <figure class="detail__item" data-reveal>
+          {photo.large && photo.thumb ? (
+            <a
+              href={`${base}${photo.large}`}
+              data-pswp
+              data-pswp-width={photo.width}
+              data-pswp-height={photo.height}
+              data-caption={photo.caption ?? ''}
+            >
+              <img
+                src={`${base}${photo.thumb}`}
+                srcset={srcsetOf(photo)}
+                sizes="(max-width: 600px) 100vw, (max-width: 900px) 50vw, 33vw"
+                width={photo.thumbWidth}
+                height={photo.thumbHeight}
+                alt={photo.alt ?? photo.caption ?? ''}
+                aria-hidden={photo.alt ?? photo.caption ? undefined : 'true'}
+                loading="lazy"
+                decoding="async"
+                style={placeholderOf(photo)}
+              />
+            </a>
+          ) : null}
+          {photo.caption && (
+            <figcaption class="detail__caption">{photo.caption}</figcaption>
+          )}
+        </figure>
+      ))}
+    </div>
+  </div>
+</BaseLayout>

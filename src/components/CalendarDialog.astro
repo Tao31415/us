@@ -1,0 +1,107 @@
+---
+import { albums } from '../lib/albums';
+import { photoMedia } from '../lib/media';
+import site from '../data/site.json';
+
+const base = import.meta.env.BASE_URL;
+
+interface DayPhoto {
+  thumb: string;
+  large: string;
+  srcset: string;
+  placeholder: string;
+  width: number;
+  height: number;
+  thumbWidth: number;
+  thumbHeight: number;
+  caption: string;
+  alt: string;
+}
+
+// 日历按每张照片 EXIF 的拍摄日期分组（日期来自 media-manifest.json）
+const days = new Map<string, { date: string; photos: DayPhoto[] }>();
+
+for (const album of albums) {
+  for (const photo of album.photos) {
+    const media = photoMedia(album.slug, photo.file);
+    if (!media?.date) continue;
+    const entry = days.get(media.date) ?? { date: media.date, photos: [] };
+    entry.photos.push({
+      thumb: `${base}${media.thumb}`,
+      large: `${base}${media.large}`,
+      srcset: `${base}${media.thumb} ${media.thumbWidth}w, ${base}${media.large} ${media.width}w`,
+      placeholder: media.placeholder ? `${base}${media.placeholder}` : '',
+      width: media.width,
+      height: media.height,
+      thumbWidth: media.thumbWidth,
+      thumbHeight: media.thumbHeight,
+      caption: photo.caption ?? '',
+      alt: photo.alt ?? photo.caption ?? '',
+    });
+    days.set(media.date, entry);
+  }
+}
+
+const dates = [...days.keys()].sort();
+const latest = dates[dates.length - 1] ?? new Date().toISOString().slice(0, 10);
+const [initialYear, initialMonth] = latest.split('-').map(Number);
+const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+
+const first = new Date(Date.UTC(initialYear, initialMonth - 1, 1));
+const daysInMonth = new Date(Date.UTC(initialYear, initialMonth, 0)).getUTCDate();
+const offset = (first.getUTCDay() + 6) % 7;
+const cells = Array.from({ length: daysInMonth }, (_, i) => {
+  const day = i + 1;
+  const iso = `${latest.slice(0, 7)}-${String(day).padStart(2, '0')}`;
+  return { day, iso, has: days.has(iso) };
+});
+---
+
+<dialog class="modal-dialog calendar-dialog" id="calendar-dialog" aria-label="日历选择器">
+  <div class="modal-head">
+    <p class="eyebrow"><span>02</span> — {site.calendarHeading ?? '日历'}</p>
+    <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+  </div>
+
+  <div class="calendar-body" data-year={initialYear} data-month={initialMonth}>
+    <div class="calendar-nav">
+      <button class="calendar-nav-btn" type="button" data-month-prev aria-label="上个月">←</button>
+      <h3 class="calendar-month-title" id="calendar-month-title">{initialYear}<span>/ {String(initialMonth).padStart(2, '0')}</span></h3>
+      <button class="calendar-nav-btn" type="button" data-month-next aria-label="下个月">→</button>
+    </div>
+    <div class="calendar-weekdays" aria-hidden="true">
+      {weekdays.map((day) => <span>{day}</span>)}
+    </div>
+    <div class="calendar-days" id="calendar-days">
+      {Array.from({ length: offset }).map(() => <span class="calendar-day calendar-day--empty" aria-hidden="true"></span>)}
+      {cells.map((cell) => (
+        <button
+          class:list={['calendar-day', { 'calendar-day--has': cell.has }]}
+          type="button"
+          data-date={cell.iso}
+          aria-label={cell.has ? `${cell.iso}，有照片` : `${cell.iso}，无照片`}
+        >
+          {cell.day}
+          {cell.has && <span class="calendar-day-dot" aria-hidden="true"></span>}
+        </button>
+      ))}
+    </div>
+  </div>
+
+  <p class="calendar-footnote"><span class="calendar-day-dot" aria-hidden="true"></span> 圆点标记有照片的日期 · 点击任意日期查看</p>
+</dialog>
+
+<div class="day-backdrop" id="day-backdrop" hidden></div>
+
+<dialog class="modal-dialog day-dialog" id="day-dialog" aria-label="当日照片">
+  <div class="modal-head">
+    <p class="eyebrow" id="day-dialog-meta"></p>
+    <div class="modal-head-actions">
+      <button class="modal-back" type="button" data-open-calendar>返回日历</button>
+      <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
+    </div>
+  </div>
+  <div class="day-photos" id="day-photos"></div>
+</dialog>
+
+<script type="application/json" id="calendar-data" set:html={JSON.stringify([...days.values()])} />

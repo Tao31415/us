@@ -1,0 +1,8 @@
+/* LXGW WenKai Lite Bold — 按站点大标题实际用字精确子集，覆盖: 肥雨啊黄乐你好小可 */
+@font-face {
+  font-family: "LXGW WenKai Lite";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/us/fonts/lxgwwenkai-bold-title.woff2") format("woff2");
+}

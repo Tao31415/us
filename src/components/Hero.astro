@@ -1,0 +1,104 @@
+---
+import albums from '../data/albums.json';
+import { heroMedia } from '../lib/media';
+import site from '../data/site.json';
+
+const base = import.meta.env.BASE_URL;
+const slides = (site.hero?.slides ?? []).map((slide) => {
+  const media = heroMedia(slide.image);
+  return {
+    ...slide,
+    src: media ? `${base}${media.src}` : null,
+    srcSmall: media?.srcSmall ? `${base}${media.srcSmall}` : null,
+    placeholder: media?.placeholder ? `${base}${media.placeholder}` : null,
+    width: media?.width,
+    height: media?.height,
+    smallWidth: media?.smallWidth,
+    grayscale: slide.grayscale ?? site.hero?.grayscale ?? 0,
+  };
+});
+const intervalMs = site.hero?.intervalMs ?? 5000;
+const albumCount = albums.albums.length;
+const photoCount = albums.albums.reduce((sum, album) => sum + album.photos.length, 0);
+const pad = (n: number) => String(n).padStart(2, '0');
+---
+
+<section
+  class="hero"
+  id="top"
+  data-interval={intervalMs}
+  data-subtitles={JSON.stringify(site.hero?.subtitles ?? [])}
+  aria-label="首页轮播"
+  aria-roledescription="carousel"
+>
+  <div class="hero-media">
+    {slides.map((slide, i) => (
+      <div
+        class:list={[
+          'hero-slide',
+          { 'is-active': i === 0, 'has-placeholder': Boolean(slide.placeholder) },
+        ]}
+        style={`--gs:${slide.grayscale};--focus:${slide.focus ?? 'center'}`}
+        aria-hidden={i === 0 ? 'false' : 'true'}
+      >
+        {slide.placeholder && (
+          <div
+            class="hero-placeholder"
+            style={`background-image:url(${slide.placeholder})`}
+            aria-hidden="true"
+          ></div>
+        )}
+        {slide.src && (
+          <img
+            class="hero-img"
+            src={slide.src}
+            srcset={slide.srcSmall ? `${slide.srcSmall} ${slide.smallWidth}w, ${slide.src} ${slide.width}w` : undefined}
+            sizes="100vw"
+            width={slide.width}
+            height={slide.height}
+            alt=""
+            loading={i === 0 ? 'eager' : 'lazy'}
+            decoding={i === 0 ? 'sync' : 'async'}
+            fetchpriority={i === 0 ? 'high' : 'low'}
+          />
+        )}
+        <div class="hero-veil"></div>
+      </div>
+    ))}
+  </div>
+
+  <div class="hero-grid">
+    <div class="hero-copy is-active">
+      <h1 class="hero-title">
+        {(site.hero?.titleLines ?? [site.hero?.title].filter(Boolean)).map((lineText, li) => (
+          <span class="line" style={`--line-order:${li}`}><span>{lineText}</span></span>
+        ))}
+      </h1>
+      {site.hero?.subtitle && (
+        <p class="hero-subtitle outline-text" data-hero-subtitle>
+          <span class="line" style={`--line-order:${site.hero?.titleLines?.length ?? 1}`}><span>{site.hero.subtitle}</span></span>
+        </p>
+      )}
+    </div>
+
+    {slides.length > 1 && (
+      <div class="hero-indicators" role="group" aria-label="背景图切换">
+        {slides.map((_, i) => (
+          <button
+            class:list={['hero-dot', { 'is-active': i === 0 }]}
+            type="button"
+            data-index={i}
+            aria-label={`第 ${i + 1} 张背景图`}
+            aria-current={i === 0 ? 'true' : 'false'}
+          ></button>
+        ))}
+      </div>
+    )}
+  </div>
+
+  <div class="stage-bottom">
+    <span class="scroll-line" aria-hidden="true"></span>
+    <span class="stage-counter"><span data-current>{pad(1)}</span> / {pad(slides.length)}</span>
+    <span class="stage-stats">{albumCount} 本相册 · {photoCount} 张照片</span>
+  </div>
+</section>

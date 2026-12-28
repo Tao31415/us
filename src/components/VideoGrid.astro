@@ -1,0 +1,51 @@
+---
+import site from '../data/site.json';
+import { coverMedia } from '../lib/media';
+
+const base = import.meta.env.BASE_URL;
+// site.json 里 videos 为空数组时 TS 会推断成 never[]，这里显式标注条目类型
+const videos = (site.videos ?? []) as Array<{ bvid: string; title: string }>;
+const items = videos.map((video, i) => {
+  const media = coverMedia(video.bvid);
+  return {
+    ...video,
+    index: i,
+    coverSrc: media ? `${base}${media.src}` : null,
+    width: media?.width,
+    height: media?.height,
+  };
+});
+---
+
+{items.length > 0 && (
+  <section class="section" id="videos" aria-labelledby="videos-title">
+    <div class="section-topline">
+      <h2 class="eyebrow" id="videos-title"><span>02</span> — {site.videosHeading ?? '影像'}</h2>
+      <p class="section-note">{items.length} 条 · Bilibili</p>
+    </div>
+
+    <div class="video-grid">
+      {items.map((video) => (
+        <a
+          class="video-card"
+          style={`--card-order:${video.index}`}
+          href={`https://www.bilibili.com/video/${video.bvid}`}
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label={`${video.title}（在 Bilibili 新窗口打开）`}
+        >
+          <div class="video-card-cover">
+            {video.coverSrc && (
+              <img src={video.coverSrc} alt="" width={video.width} height={video.height} loading="lazy" decoding="async" />
+            )}
+            <span class="video-card-badge">Bilibili</span>
+          </div>
+          <div class="video-card-body">
+            <span class="video-card-meta">{video.bvid}</span>
+            <h3>{video.title}</h3>
+          </div>
+        </a>
+      ))}
+    </div>
+  </section>
+)}

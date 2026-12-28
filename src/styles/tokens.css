@@ -1,0 +1,45 @@
+:root {
+  color-scheme: dark;
+  /* surfaces — soft dark, less pure-black, slightly lifted & desaturated */
+  --ink: #1a1722;
+  --ink-2: #262133;
+  --paper: #201c2a;
+  --paper-2: #2a2538;
+  --card: #302a40;
+  /* text */
+  --fg: #f2ede3;
+  --muted: rgba(242, 237, 227, 0.58);
+  --faint: rgba(242, 237, 227, 0.42);
+  --line: rgba(242, 237, 227, 0.16);
+  --line-soft: rgba(242, 237, 227, 0.08);
+  /* text on ink */
+  --cream: #f5efe6;
+  --cream-dim: rgba(245, 239, 230, 0.7);
+  --cream-faint: rgba(245, 239, 230, 0.44);
+  --ink-line: rgba(245, 239, 230, 0.16);
+  /* dark glass dialog contrast — soft translucent glass */
+  --modal-bg: rgba(32, 28, 42, 0.94);
+  --modal-text: #f5efe6;
+  --modal-muted: rgba(245, 239, 230, 0.78);
+  --modal-faint: rgba(245, 239, 230, 0.62);
+  --modal-line: rgba(245, 239, 230, 0.18);
+  /* metrics */
+  --gutter: clamp(20px, 4.2vw, 72px);
+  --content: 1680px;
+  --header-h: 72px;
+  --radius-card: 16px;
+  /* black edge for text over photos */
+  --stroke-sm: 0.8px;
+  --stroke-md: 1.3px;
+  --stroke-lg: 2px;
+  /* type */
+  --font-sans:
+    "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-display: "Bahnschrift", "DIN Alternate", "Arial Narrow", "Noto Sans SC", sans-serif;
+  --font-hero: "LXGW WenKai Lite", "Songti SC", "STSong", Georgia, serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --mono: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  /* motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.76, 0, 0.24, 1);
+}

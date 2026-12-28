@@ -1,0 +1,208 @@
+# us · 照片与影像
+
+记录我和老婆的旅行的个人照片与影像作品集，基于 Astro 静态生成，部署到 GitHub Pages（`/us/`）。
+
+## 快速开始
+
+环境：bun >= 1.5（自带包管理，无需单独装 node/pnpm）。
+
+```sh
+bun install
+make dev        # 按 MEDIA_DIR 预处理并同步数据，启动本地预览
+```
+
+## Make 快捷命令
+
+| 命令              | 说明                                                                       |
+| ----------------- | -------------------------------------------------------------------------- |
+| `make dev`        | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
+| `make check-hero` | 快速照片检查：hero 照片必须是横图（宽 > 高）                               |
+| `make media`      | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
+| `make audio`      | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
+| `make deploy`     | 仅照片变更的快速部署：check-hero → commit → push                           |
+
+快速部署可自定义提交信息（默认模板 `photos: update photos YYYY-MM-DD`）：
+
+```sh
+make deploy PHOTO_MSG="photos: 新增九寨沟 hero 照片"
+```
+
+其它 bun 脚本：`bun run build`（构建）、`bun run check`（Astro 类型检查）、`bun run format`（Biome 格式化）、`bun run check:hero`。
+
+## 原始素材在仓库外
+
+**原图与音频源不在仓库里**，仓库只提交处理后的产物（换机器时用环境变量指定源目录）：
+
+| 素材            | 仓库外源目录（默认）                             | 仓库内产物                                                                      |
+| --------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| hero / 相册原图 | `MEDIA_DIR`，默认 `/Users/mac/Pictures/us/media` | `public/media/**` + `media-manifest.json`（并同步 `site.json` / `albums.json`） |
+| 音乐源          | `AUDIO_DIR`，默认 `/Users/mac/Pictures/us/audio` | `public/audio/*.m4a` + `audio-manifest.json`                                    |
+| B 站封面        | 仓库内 `src/media/covers/`（脚本拉取）           | 同左                                                                            |
+
+```sh
+make media MEDIA_DIR=/path/to/media   # 原图 → WebP
+make audio AUDIO_DIR=/path/to/music   # 音频源 → AAC 64k m4a
+```
+
+未设置 `MEDIA_DIR` 时（如 CI / 协作者克隆），预处理脚本会优雅跳过，直接使用已入库的产物——
+`bun run build` 不需要原图、也不需要 ffmpeg。
+
+## 照片规则
+
+### hero 轮播
+
+#### hero 照片必须是横图
+
+hero 是全屏背景（`object-fit: cover`），竖图或方图会被严重裁切，所以 `src/data/site.json`
+`hero.slides` 引用的照片必须是**横图（宽 > 高）**。
+
+```sh
+make check-hero
+```
+
+检查脚本 `scripts/check-hero.ts` 按图片实际宽高判断（兼容 EXIF 方向），不合格会以非 0 退出并列出文件。
+`make media` 会在优化/同步 `hero.slides` 之后校验，`make deploy` 在部署前校验；CI 上（无 MEDIA_DIR）自动跳过。
+
+新增 / 替换 hero 照片：
+
+1. 把横图放进 `MEDIA_DIR/hero/`（默认 `/Users/mac/Pictures/us/media/hero/`）
+2. 运行 `make media`：会自动把新增横图补进 `src/data/site.json` 的 `hero.slides`
+   （默认 `grayscale: 0`、`focus: "center"`，按 EXIF 拍摄日期、文件名排序；非横图自动跳过并提示；
+   源目录里删除的图或变成非横图的图会自动从 `slides` 移除）
+3. 需要调整顺序或 `grayscale`/`focus` 时手动编辑 `site.json`，已有 slide 的配置每次同步都会保留
+
+注意：只从 `site.json` 的 `hero.slides` 删掉某张图没用，下次 `make media` 会把它重新补回来；
+要从轮播排除某张图，请把源文件移出 `MEDIA_DIR/hero/`。
+
+#### hero 配置（`src/data/site.json` → `hero`）
+
+| 字段                     | 说明                                                                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `title` / `titleLines`   | 大标题。`titleLines` 每个元素单独一行，优先于 `title`                                                                                                                                                  |
+| `subtitle` / `subtitles` | 副标题文案。渲染 `subtitle` 作为首屏文字；`subtitles` 有 2 句以上时，每次轮播切换随机换一句（需要先配置 `subtitle` 才会显示副标题区域）                                                                |
+| `intervalMs`             | 自动轮播间隔（毫秒，默认 5000）                                                                                                                                                                        |
+| `grayscale`              | 全局默认灰度 0–1（CSS `filter: grayscale(...)`），可被单张 slide 覆盖                                                                                                                                  |
+| `slides[]`               | 每项 `{ image, grayscale?, focus? }`：`image` 是相对 `MEDIA_DIR` 的路径（如 `hero/trip-01.jpg`）；`grayscale` 覆盖该张灰度；`focus` 透传给 CSS `object-position`（如 `center`、`50% 30%`、`left top`） |
+
+- 每张 hero 图的 EXIF 拍摄日期写在 `media-manifest.json` 的 `hero` 条目 `date` 字段（`YYYY-MM-DD`）。
+- 未设置 `MEDIA_DIR` 时（CI / 构建）不会改写 `site.json` 和 `albums.json`。
+
+#### hero 标题字体（按需子集）
+
+hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 **霞鹜文楷（LXGW WenKai Lite Bold）**，
+只打包标题用到的字符子集，产物是 `public/fonts/*.woff2` 和 `src/styles/hero-font.css`
+（由 `scripts/build-hero-font.ts` 生成）。
+**改了任意标题文字后必须重新生成**，否则新字会静默回退到宋体：
+
+```sh
+# 首次或升级字体版本时解包 npm 源（默认解到 /tmp/lxgw_pkg/package，已解包过可跳过）
+mkdir -p /tmp/lxgw_pkg && curl -fsSL https://registry.npmjs.org/lxgw-wenkai-lite-webfont/-/lxgw-wenkai-lite-webfont-1.7.0.tgz | tar -xz -C /tmp/lxgw_pkg
+
+# 自动收集 hero.title / hero.titleLines 和相册标题用到的字符并生成子集
+bun run build:font
+
+# 需要额外字符时追加（可选）
+bun run build:font "额外文字"
+```
+
+- 源目录不同时用 `LXGW_PKG_DIR=/path/to/package` 指定（脚本默认 `/tmp/lxgw_pkg/package`）。
+- 覆盖 `.hero-title` 与 `.detail__title`；`subtitle` / `subtitles` 和相册描述用常规字体，无需重新生成。
+- 字体更新属于代码变更，走正常 `git commit`，不要用 `make deploy`（许可证 SIL OFL，见 `public/fonts/OFL.txt`）。
+
+### 图片预处理
+
+原图按用途放在 `MEDIA_DIR`（默认 `/Users/mac/Pictures/us/media`）：
+
+- `hero/`：hero 轮播图
+- `photos/<slug>/`：相册照片
+
+B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/media/covers/`。
+
+`make media` 运行 `scripts/optimize-images.ts`（sharp）生成到 `public/media/`：
+
+- hero：1600px / 2800px WebP
+- 相册：600px thumb、2000px large、24px 模糊占位图
+- 支持 jpg/png/webp/avif/tiff 及 iPhone 的 HEIC/HEIF（sharp 自身不带 HEVC 解码器，
+  HEIC 会先用 macOS `sips` 或其它平台的 `ffmpeg` 转成 JPEG 再处理）
+- 清单 `src/data/media-manifest.json` 每次都由源目录全量重建：hero 与每张照片都从 EXIF
+  读出拍摄日期 `date`（日历按照片 `date` 分组）
+- 同步 `src/data/site.json` 的 `hero.slides`：删除源目录已删除/非横图的 slide，自动补上新增横图；
+  已有 slide 的顺序、`grayscale`/`focus` 等手填字段保留，其余 `site.json` 字段不动
+- 同步 `src/data/albums.json`：删除源目录已不存在的相册/照片，自动补上新增的相册/照片；
+  已有相册的 `title`/`date`/`description`/`tags`/图注等手填内容与顺序保留，
+  新相册的 `title`/`no`/`date`/`tags`/`description` 留空待手填
+
+这些产物**提交入库**：`public/media/` 与 `media-manifest.json` 是生成产物，不要手改；
+`site.json` / `albums.json` 里的标题、日期、描述、图注等手填字段由你维护（同步时会保留），
+其中 `hero.slides` 与相册/照片列表会在每次 `make media` 时按源目录同步。
+
+## 音乐
+
+播放器音乐由 `scripts/optimize-audio.ts`（需 ffmpeg）从 `AUDIO_DIR` 的源文件
+（mp3/flac/ogg…）统一转成 **AAC 64k m4a**（音质优于同码率 mp3，全浏览器兼容）：
+
+```sh
+make audio                                              # 处理默认歌单
+make audio AUDIO_DIR=... AUDIO_EXTRA="新歌名.mp3"        # 临时追加单曲（仅本次运行）
+```
+
+- 改歌单/调整顺序：编辑脚本顶部的 `PLAYLIST` 数组，每项写显示歌名 `name` 和 `AUDIO_DIR`
+  下的源文件名 `file`（含扩展名）；`id` 是输出文件名（ASCII 英文 slug），歌名含中文等
+  非 ASCII 字符时必须手写，`artist` 可选
+- 产物 `public/audio/*.m4a`（ASCII 英文文件名）与 `src/data/audio-manifest.json` 提交入库；
+  不在歌单里的旧 m4a 会被脚本自动清理
+- 源文件只读，不复制进仓库
+- 播放器在 `BaseLayout` 中带 `transition:persist`，首页与相册页之间切换、PhotoSwipe
+  看图时按钮保持可见、音乐不中断（`.player` 的 `z-index` 高于看图遮罩；日历弹窗是
+  top layer 模态，打开时会盖住按钮）
+- 播放偏好保存在 `localStorage`（`us:player-prefs`）。浏览器禁止刷新后无用户操作的有声
+  自动播放，因此偏好为「开启」且被拦截时，按钮旁会出现「点击任意处开启音乐」提示气泡，
+  首次点按/按键后自动恢复播放并隐藏气泡，无需再点播放按钮
+
+## 快速部署（仅照片/音频产物变更）
+
+日常代码改动请正常 `git commit` + `git push`。**只改了照片或图注**时使用：
+
+```sh
+make deploy
+```
+
+`make deploy` 的约束（见 `scripts/deploy-photos.sh`）：
+
+1. 先执行 `make check-hero`，hero 有竖图会直接中止
+2. 只允许 `public/media/**`、`public/audio/**`、`src/data/site.json`、`src/data/albums.json`、
+   两个 manifest、`src/media/covers/**` 有改动；
+   检测到其它文件（代码、样式、脚本、配置等）改动会列出并中止，不会误提交
+3. 要求当前在 `main` 分支
+4. 只暂存这些路径，用模板 commit message 提交，然后 `git push origin main`
+5. 推送后由 `.github/workflows/deploy.yml` 自动构建并部署到 GitHub Pages
+
+## 目录结构
+
+```
+src/
+  components/   Hero.astro（轮播）、MusicPlayer.astro、AlbumGrid、CalendarDialog 等
+  data/         site.json（站点/hero 配置）、albums.json（相册）、两个 media/audio manifest
+  layouts/      BaseLayout.astro
+  media/covers/ B 站视频封面（脚本拉取，入库）
+  pages/        index.astro、albums/[slug].astro
+  scripts/      hero.js、music-player.js、calendar-dialog.js 等前端脚本
+  styles/       global.css、tokens.css、hero-font.css（生成）
+scripts/
+  check-hero.ts        hero 横图检查（读 MEDIA_DIR）
+  optimize-images.ts   图片预处理（MEDIA_DIR 原图 → public/media WebP）
+  optimize-audio.ts    音频预处理（AUDIO_DIR 源 → public/audio m4a，需 ffmpeg）
+  build-hero-font.ts   hero 标题字体按需子集化
+  fetch-bili-covers.ts 拉取 B 站视频封面
+  deploy-photos.sh      仅照片/音频产物变更的快速部署
+public/media/           预处理生成的 WebP（入库）
+public/audio/           音乐 m4a（入库）
+public/fonts/           hero 标题字体子集（入库）
+.github/workflows/      GitHub Pages 部署 workflow
+Makefile                快速命令入口
+```
+
+## 部署
+
+push 到 `main` 触发 GitHub Actions（`.github/workflows/deploy.yml`）：setup-bun → `bun install --frozen-lockfile` → `bunx biome check .` → `bun run check` → `bun run build`
+→ 上传 `dist/` 并部署到 GitHub Pages。

@@ -1,0 +1,7 @@
+node_modules/
+.astro/
+dist/
+.DS_Store
+# 只忽略旧的原图目录；src/media/covers/ 是 B 站封面（归仓库管，要入库）
+src/media/*
+!src/media/covers/

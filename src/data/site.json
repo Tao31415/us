@@ -1,0 +1,83 @@
+{
+  "title": "我们",
+  "description": "照片与影像",
+  "hero": {
+    "title": "你好啊黄小雨",
+    "titleLines": ["你好啊", "黄小雨"],
+    "subtitle": "Every breath, every hour has come to this",
+    "subtitles": [
+      "Every breath, every hour has come to this",
+      "Time stands still, beauty in all she is",
+      "I have loved you for a thousand years"
+    ],
+    "intervalMs": 5000,
+    "grayscale": 0,
+    "slides": [
+      {
+        "image": "hero/trip-01.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-02.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-03.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-04.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-05.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-08.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-09.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-10.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-11.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      },
+      {
+        "image": "hero/trip-12.jpg",
+        "grayscale": 0,
+        "focus": "center"
+      }
+    ]
+  },
+  "nav": [
+    {
+      "label": "相册",
+      "href": "#albums"
+    },
+    {
+      "label": "日历",
+      "href": "#calendar",
+      "calendarOpen": true
+    }
+  ],
+  "albumsHeading": "相册",
+  "calendarHeading": "日历",
+  "videosHeading": "影像",
+  "videos": []
+}

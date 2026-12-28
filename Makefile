@@ -1,0 +1,45 @@
+# 快速开发 / 照片检查 / 预处理 / 部署入口
+# 用法：make help
+
+# 快速部署的 commit message 模板，可用 `make deploy PHOTO_MSG="..."` 覆盖
+PHOTO_MSG ?= photos: update photos $(shell date +%Y-%m-%d)
+
+# 原始素材目录（仓库外，不进 git）：hero/相册原图与音频源
+MEDIA_DIR ?= /Users/mac/Pictures/us/media
+AUDIO_DIR ?= /Users/mac/Pictures/us/audio
+
+.PHONY: help dev check-hero media deploy audio
+
+help:
+	@echo "make dev          启动本地 dev 预览（预处理并同步数据 + astro dev）"
+	@echo "make check-hero   快速照片检查：hero 照片必须全部为横图（宽 > 高）"
+	@echo "make media        快速照片预处理（MEDIA_DIR 原图 → public/media WebP，入库）"
+	@echo "make audio        快速音频处理：统一转 AAC 64k m4a → public/audio（需 ffmpeg）"
+	@echo "make deploy       仅照片变更的快速部署（check-hero → commit → push）"
+	@echo ""
+	@echo "  make deploy PHOTO_MSG=\"photos: 你的提交信息\"  自定义提交信息"
+	@echo "  默认模板: $(PHOTO_MSG)"
+	@echo "  make media MEDIA_DIR=/path/to/media             指定图片源目录"
+	@echo "  make audio AUDIO_DIR=/path/to/music             指定音频源目录"
+	@echo "  make audio AUDIO_EXTRA=\"新歌名.mp3\"              追加单曲（源文件名）"
+
+# 传递 MEDIA_DIR，让 prepare:media 按源目录预处理并同步 manifest/site.json/albums.json
+dev:
+	MEDIA_DIR="$(MEDIA_DIR)" bun dev
+
+check-hero:
+	MEDIA_DIR="$(MEDIA_DIR)" bun scripts/check-hero.ts
+
+# 先预处理/同步 site.json 的 hero.slides（会移除已删除的图），再校验 hero 横图
+media:
+	MEDIA_DIR="$(MEDIA_DIR)" bun scripts/optimize-images.ts
+	MEDIA_DIR="$(MEDIA_DIR)" bun scripts/check-hero.ts
+
+# 追加的单曲（源文件名，空格分隔），如 make audio AUDIO_EXTRA="新歌名.mp3"
+AUDIO_EXTRA ?=
+
+audio:
+	AUDIO_DIR="$(AUDIO_DIR)" bun scripts/optimize-audio.ts $(AUDIO_EXTRA)
+
+deploy: check-hero
+	sh scripts/deploy-photos.sh "$(PHOTO_MSG)"

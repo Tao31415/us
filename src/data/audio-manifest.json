@@ -1,0 +1,276 @@
+{
+  "generatedAt": "2026-12-27T06:44:45.620Z",
+  "bitrate": "64k",
+  "tracks": [
+    {
+      "id": "morning",
+      "title": "朝",
+      "artist": "",
+      "src": "audio/morning.m4a",
+      "duration": 172,
+      "size": 1381910,
+      "source": "朝.mp3"
+    },
+    {
+      "id": "spring-cicada",
+      "title": "春蝉",
+      "artist": "",
+      "src": "audio/spring-cicada.m4a",
+      "duration": 172,
+      "size": 1387304,
+      "source": "春蝉.mp3"
+    },
+    {
+      "id": "floating-light",
+      "title": "浮光",
+      "artist": "",
+      "src": "audio/floating-light.m4a",
+      "duration": 258,
+      "size": 2094454,
+      "source": "浮光.mp3"
+    },
+    {
+      "id": "deep-breath",
+      "title": "深呼吸",
+      "artist": "",
+      "src": "audio/deep-breath.m4a",
+      "duration": 76,
+      "size": 591977,
+      "source": "深呼吸.mp3"
+    },
+    {
+      "id": "howls-moving-castle",
+      "title": "哈尔的移动城堡",
+      "artist": "",
+      "src": "audio/howls-moving-castle.m4a",
+      "duration": 410,
+      "size": 3354370,
+      "source": "哈尔的移动城堡.flac"
+    },
+    {
+      "id": "a-thousand-years",
+      "title": "a thousand years",
+      "artist": "",
+      "src": "audio/a-thousand-years.m4a",
+      "duration": 285,
+      "size": 2332193,
+      "source": "a thousand years.flac"
+    },
+    {
+      "id": "all-time-low",
+      "title": "all time low",
+      "artist": "",
+      "src": "audio/all-time-low.m4a",
+      "duration": 202,
+      "size": 1644983,
+      "source": "all time low.mp3"
+    },
+    {
+      "id": "boy-s-heart",
+      "title": "boy's heart",
+      "artist": "",
+      "src": "audio/boy-s-heart.m4a",
+      "duration": 219,
+      "size": 1788320,
+      "source": "boy's heart.flac"
+    },
+    {
+      "id": "demons",
+      "title": "demons",
+      "artist": "",
+      "src": "audio/demons.m4a",
+      "duration": 178,
+      "size": 1434325,
+      "source": "demons.mp3"
+    },
+    {
+      "id": "everglow",
+      "title": "Everglow",
+      "artist": "",
+      "src": "audio/everglow.m4a",
+      "duration": 283,
+      "size": 2312812,
+      "source": "Everglow.mp3"
+    },
+    {
+      "id": "everything",
+      "title": "everything",
+      "artist": "",
+      "src": "audio/everything.m4a",
+      "duration": 293,
+      "size": 2397619,
+      "source": "everything.mp3"
+    },
+    {
+      "id": "felicity",
+      "title": "felicity",
+      "artist": "",
+      "src": "audio/felicity.m4a",
+      "duration": 231,
+      "size": 1868536,
+      "source": "felicity.mp3"
+    },
+    {
+      "id": "go-solo",
+      "title": "go solo",
+      "artist": "",
+      "src": "audio/go-solo.m4a",
+      "duration": 193,
+      "size": 1567511,
+      "source": "go solo.mp3"
+    },
+    {
+      "id": "head-in-the-clouds",
+      "title": "head in the clouds",
+      "artist": "",
+      "src": "audio/head-in-the-clouds.m4a",
+      "duration": 185,
+      "size": 1510355,
+      "source": "head in the clouds.mp3"
+    },
+    {
+      "id": "payphone",
+      "title": "payphone",
+      "artist": "",
+      "src": "audio/payphone.m4a",
+      "duration": 232,
+      "size": 1894204,
+      "source": "payphone.flac"
+    },
+    {
+      "id": "rain",
+      "title": "rain(言叶之庭)",
+      "artist": "",
+      "src": "audio/rain.m4a",
+      "duration": 293,
+      "size": 2399649,
+      "source": "rain(言叶之庭).flac"
+    },
+    {
+      "id": "revolution",
+      "title": "revolution",
+      "artist": "",
+      "src": "audio/revolution.m4a",
+      "duration": 232,
+      "size": 1884061,
+      "source": "revolution.mp3"
+    },
+    {
+      "id": "sacred-play-secret-place",
+      "title": "Sacred Play Secret Place",
+      "artist": "",
+      "src": "audio/sacred-play-secret-place.m4a",
+      "duration": 318,
+      "size": 2597153,
+      "source": "Sacred Play Secret Place .mp3"
+    },
+    {
+      "id": "solo-dance",
+      "title": "solo dance",
+      "artist": "",
+      "src": "audio/solo-dance.m4a",
+      "duration": 173,
+      "size": 1418258,
+      "source": "solo dance.flac"
+    },
+    {
+      "id": "something-just-like-this",
+      "title": "Something Just Like This",
+      "artist": "",
+      "src": "audio/something-just-like-this.m4a",
+      "duration": 248,
+      "size": 2026584,
+      "source": "Something Just Like This.mp3"
+    },
+    {
+      "id": "stay-alive",
+      "title": "stay alive",
+      "artist": "",
+      "src": "audio/stay-alive.m4a",
+      "duration": 267,
+      "size": 2184087,
+      "source": "stay alive.mp3"
+    },
+    {
+      "id": "travelers-encore",
+      "title": "Travelers' encore",
+      "artist": "",
+      "src": "audio/travelers-encore.m4a",
+      "duration": 230,
+      "size": 1878824,
+      "source": "Travelers' encore.mp3"
+    },
+    {
+      "id": "viva-la-vida",
+      "title": "viva la vida",
+      "artist": "",
+      "src": "audio/viva-la-vida.m4a",
+      "duration": 241,
+      "size": 1974981,
+      "source": "viva la vida.mp3"
+    },
+    {
+      "id": "when-you-say-nothing-at-all",
+      "title": "when you say nothing at all",
+      "artist": "",
+      "src": "audio/when-you-say-nothing-at-all.m4a",
+      "duration": 261,
+      "size": 2131343,
+      "source": "when you say nothing at all.mp3"
+    },
+    {
+      "id": "wonderful-u",
+      "title": "Wonderful U",
+      "artist": "",
+      "src": "audio/wonderful-u.m4a",
+      "duration": 249,
+      "size": 2035297,
+      "source": "Wonderful U.mp3"
+    },
+    {
+      "id": "yellow-coldplay",
+      "title": "Yellow-Coldplay",
+      "artist": "",
+      "src": "audio/yellow-coldplay.m4a",
+      "duration": 267,
+      "size": 2184047,
+      "source": "Yellow-Coldplay.mp3"
+    },
+    {
+      "id": "eta",
+      "title": "η",
+      "artist": "",
+      "src": "audio/eta.m4a",
+      "duration": 172,
+      "size": 1402636,
+      "source": "η.mp3"
+    },
+    {
+      "id": "kappa",
+      "title": "κ",
+      "artist": "",
+      "src": "audio/kappa.m4a",
+      "duration": 146,
+      "size": 1193372,
+      "source": "κ.mp3"
+    },
+    {
+      "id": "mu-1",
+      "title": "μ¹",
+      "artist": "",
+      "src": "audio/mu-1.m4a",
+      "duration": 194,
+      "size": 1583182,
+      "source": "μ¹.mp3"
+    },
+    {
+      "id": "asa-short-version",
+      "title": "朝 (short version)",
+      "artist": "ゴンチチ",
+      "src": "audio/asa-short-version.m4a",
+      "duration": 172,
+      "size": 1381753,
+      "source": "ゴンチチ - 朝 -short version-.ogg"
+    }
+  ]
+}
