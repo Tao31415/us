@@ -1,3 +1,5 @@
+import { seededOrder } from './seed-order.js';
+
 let timer;
 let detach = null;
 
@@ -13,20 +15,19 @@ export function initHero() {
   const slideEls = [...hero.querySelectorAll('.hero-slide')];
   const dotEls = [...hero.querySelectorAll('.hero-dot')];
 
-  // 每次进入随机顺序：slides 与指示点按同一排列重排 DOM，数组顺序即视觉顺序
-  const perm = slideEls.map((_, i) => i);
-  for (let i = perm.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [perm[i], perm[j]] = [perm[j], perm[i]];
-  }
+  // 由全局种子决定顺序，按稳定 data-index 重排（返回缓存 DOM 时重复执行也得到同一顺序）
+  const slideByIdx = new Map(slideEls.map((el) => [Number(el.dataset.index), el]));
+  const dotByIdx = new Map(dotEls.map((el) => [Number(el.dataset.index), el]));
+  const indices = [...slideByIdx.keys()].sort((a, b) => a - b);
+  const perm = seededOrder('hero', indices);
   const media = slideEls[0]?.parentElement;
   const indicators = dotEls[0]?.parentElement ?? null;
-  const slides = perm.map((i) => slideEls[i]);
-  const dots = perm.map((i) => dotEls[i]).filter(Boolean);
-  perm.forEach((srcIdx) => {
-    media?.append(slideEls[srcIdx]);
-    if (indicators && dotEls[srcIdx]) indicators.append(dotEls[srcIdx]);
-  });
+  const slides = perm.map((i) => slideByIdx.get(i));
+  const dots = perm.map((i) => dotByIdx.get(i)).filter(Boolean);
+  for (const i of perm) {
+    media?.append(slideByIdx.get(i));
+    if (indicators && dotByIdx.get(i)) indicators.append(dotByIdx.get(i));
+  }
 
   // 乱序后的首张优先加载，其余懒加载；清晰图加载完成后淡入盖住 LQIP
   slides.forEach((slide, n) => {

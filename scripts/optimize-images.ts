@@ -186,14 +186,14 @@ interface AlbumConfig {
   [key: string]: unknown;
 }
 
-/** 从相册照片里随机挑一张横图（width > height）作封面；全为竖图时回退到第一张 */
-function pickRandomLandscapeCover(slug: string, files: string[]): string {
-  const landscape = files.filter((file) => {
+/** 默认封面取第一张横图（width > height）；全为竖图时回退第一张。主页卡片会在每次页面加载时随机挑横图 */
+function pickLandscapeCover(slug: string, files: string[], preferred?: string): string {
+  const isLandscape = (file: string) => {
     const media = manifest.photos[slug]?.[file];
-    return media && media.width > media.height;
-  });
-  const pool = landscape.length > 0 ? landscape : files;
-  return pool[Math.floor(Math.random() * pool.length)] ?? '';
+    return Boolean(media && media.width > media.height);
+  };
+  if (preferred && files.includes(preferred) && isLandscape(preferred)) return preferred;
+  return files.find(isLandscape) ?? files[0] ?? '';
 }
 
 /**
@@ -201,7 +201,6 @@ function pickRandomLandscapeCover(slug: string, files: string[]): string {
  * - 源目录里已删除的相册、照片从配置中移除，新增的自动补上
  * - 已有相册的顺序与手填字段（title/date/description/tags/caption 等）原样保留
  * - 新相册的 title/no/date/tags/description 留空待手填
- * - 每次同步都从相册照片中随机选一张横图作为 cover（主页卡片与相册详情首图共用）
  */
 async function syncAlbums(): Promise<void> {
   let existing: AlbumConfig[] = [];
@@ -231,12 +230,10 @@ async function syncAlbums(): Promise<void> {
   let removedAlbums = 0;
   let addedPhotos = 0;
   let removedPhotos = 0;
-  const coverPicks: string[] = [];
   const albums: AlbumConfig[] = orderedSlugs.map((slug) => {
-    const files = Object.keys(manifest.photos[slug]);
-    const cover = pickRandomLandscapeCover(slug, files);
-    coverPicks.push(`${slug} → ${cover || '(无)'}`);
+    const files = Object.keys(manifest.photos[slug]).sort();
     const prev = existingBySlug.get(slug);
+    const cover = pickLandscapeCover(slug, files, prev?.cover);
     if (!prev) {
       addedAlbums++;
       addedPhotos += files.length;
@@ -274,7 +271,6 @@ async function syncAlbums(): Promise<void> {
   console.log(
     `[albums] 同步 src/data/albums.json：相册 +${addedAlbums} -${removedAlbums}，照片 +${addedPhotos} -${removedPhotos}`,
   );
-  console.log(`[albums] 随机横图封面：${coverPicks.join('、')}`);
 }
 
 interface HeroCandidate {
@@ -667,7 +663,19 @@ for (const full of await walk(outRoot)) {
 }
 if (staleCount > 0) console.log(`[media] 清理陈旧产物：删除 ${staleCount} 个文件`);
 timer.step('写入 manifest');
-await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+// 并发完成后按文件名排序再落盘，避免 completion 顺序导致 manifest / albums.json 无意义抖动
+const byKey = <T>(obj: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(Object.entries(obj).sort(([a], [b]) => a.localeCompare(b)));
+const sortedManifest: Manifest = {
+  hero: byKey(manifest.hero),
+  covers: byKey(manifest.covers),
+  photos: byKey(
+    Object.fromEntries(
+      Object.entries(manifest.photos).map(([slug, photos]) => [slug, byKey(photos)]),
+    ),
+  ),
+};
+await writeFile(manifestPath, `${JSON.stringify(sortedManifest, null, 2)}\n`);
 timer.step('同步 hero.slides');
 await syncHeroSlides(heroCandidates, heroSkipped);
 timer.step('同步 albums.json');

@@ -1,18 +1,10 @@
 import { openLightboxAt } from './lightbox.js';
+import { setAlbumCover } from './seed-order.js';
 
 let timer = null;
 let detach = null;
 
-/** 洗牌袋：一轮内每张恰好出现一次，且不连续重复 */
-function makeBag(length) {
-  const bag = Array.from({ length }, (_, i) => i);
-  for (let i = bag.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [bag[i], bag[j]] = [bag[j], bag[i]];
-  }
-  return bag;
-}
-
+/** 按 DOM（种子）顺序依次播放首屏大图，从当前封面开始 */
 export function initAlbumHero() {
   clearInterval(timer);
   detach?.();
@@ -22,6 +14,7 @@ export function initAlbumHero() {
   if (!root) return;
 
   const slides = [...root.querySelectorAll('.detail__hero-slide')];
+  const slug = root.closest('#album-gallery')?.dataset.slug ?? '';
   const captionEl = root.querySelector('[data-hero-caption]');
   const interval = Number(root.dataset.interval) || 5000;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -31,17 +24,7 @@ export function initAlbumHero() {
     0,
     slides.findIndex((s) => s.classList.contains('is-active')),
   );
-  let queue = [];
-  let lastShown = -1;
   let paused = false;
-
-  function refill() {
-    queue = makeBag(slides.length);
-    if (queue.length > 1 && queue[queue.length - 1] === lastShown) {
-      const j = Math.floor(Math.random() * (queue.length - 1));
-      [queue[queue.length - 1], queue[j]] = [queue[j], queue[queue.length - 1]];
-    }
-  }
 
   function preload(slide) {
     const src = slide?.dataset.large;
@@ -51,29 +34,23 @@ export function initAlbumHero() {
     }
   }
 
-  function nextIndex() {
-    if (!queue.length) refill();
-    const i = queue.pop();
-    lastShown = i;
-    return i;
-  }
-
   function show(i) {
-    current = i;
+    current = (i + slides.length) % slides.length;
+    // 轮播切到新大图时同步全局封面 id，返回首页即用这张作封面
+    setAlbumCover(slug, slides[current].dataset.photo ?? '');
     slides.forEach((slide, n) => {
-      const active = n === i;
+      const active = n === current;
       slide.classList.toggle('is-active', active);
       slide.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
-    preload(slides[i]);
-    if (captionEl) captionEl.textContent = slides[i].dataset.caption ?? '';
+    preload(slides[current]);
+    if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
     // 提前加载下一张，避免淡入时还是空白
-    if (!queue.length) refill();
-    preload(slides[queue[queue.length - 1]]);
+    preload(slides[(current + 1) % slides.length]);
   }
 
   function tick() {
-    if (!paused && !document.hidden) show(nextIndex());
+    if (!paused && !document.hidden) show(current + 1);
   }
 
   function restart() {
@@ -97,7 +74,9 @@ export function initAlbumHero() {
   root.addEventListener('focusout', onFocusOut);
   root.addEventListener('click', onClick);
   document.addEventListener('visibilitychange', onVisibility);
+  if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
   preload(slides[current]);
+  preload(slides[(current + 1) % slides.length]);
   restart();
 
   detach = () => {

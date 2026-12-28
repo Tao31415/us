@@ -46,7 +46,7 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
     )}
   </nav>
 
-  <div id="album-gallery">
+  <div id="album-gallery" data-slug={album.slug}>
     {photos.length > 0 && (
       <section
         class="detail__hero"
@@ -64,6 +64,8 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
                   'detail__hero-slide--portrait': (photo.aspect ?? 1) < 0.9,
                 },
               ]}
+              data-photo={photo.file}
+              data-aspect={photo.aspect ?? 1}
               data-large={`${base}${photo.large}`}
               data-caption={photo.caption ?? ''}
               aria-hidden={i === initialIndex ? 'false' : 'true'}
@@ -112,6 +114,7 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
       <a
         class="sr-only"
         href={`${base}${firstPhoto.large}`}
+        data-photo={firstPhoto.file}
         data-pswp
         data-pswp-width={firstPhoto.width}
         data-pswp-height={firstPhoto.height}
@@ -127,6 +130,7 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
           {photo.large && photo.thumb ? (
             <a
               href={`${base}${photo.large}`}
+              data-photo={photo.file}
               data-pswp
               data-pswp-width={photo.width}
               data-pswp-height={photo.height}

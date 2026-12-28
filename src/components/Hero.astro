@@ -38,6 +38,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
           'hero-slide',
           { 'is-active': i === 0, 'has-placeholder': Boolean(slide.placeholder) },
         ]}
+        data-index={i}
         style={`--gs:${slide.grayscale};--focus:${slide.focus ?? 'center'}`}
         aria-hidden={i === 0 ? 'false' : 'true'}
       >

@@ -12,6 +12,7 @@
     "dev": "bun run prepare:media && astro dev",
     "build": "bun run prepare:media && astro build",
     "check": "astro check",
+    "test": "bun test",
     "format": "biome check --write .",
     "format:check": "biome check .",
     "preview": "astro preview",

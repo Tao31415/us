@@ -5,11 +5,15 @@ import { initHeader } from './header.js';
 import { initHero, teardownHero } from './hero.js';
 import { initLightbox, teardownLightbox } from './lightbox.js';
 import { initMusicPlayer } from './music-player.js';
+import { randomizeAlbumCovers } from './randomize-album-covers.js';
 import { initScrollRow } from './scroll-row.js';
+import { shuffleAlbumGallery } from './shuffle-album.js';
 import { initTransitions } from './transitions.js';
 
 function initAll() {
   initHeader();
+  randomizeAlbumCovers();
+  shuffleAlbumGallery();
   initHero();
   initAlbumHero();
   initFilter();
@@ -27,7 +31,10 @@ document.addEventListener('astro:before-swap', () => {
   teardownLightbox();
 });
 // 视图切换一换完 DOM 就绑定看图，避免动画期间抢先点击大图时 PhotoSwipe 尚未初始化
-document.addEventListener('astro:after-swap', initLightbox);
+document.addEventListener('astro:after-swap', () => {
+  shuffleAlbumGallery();
+  initLightbox();
+});
 document.addEventListener('astro:page-load', initAll);
 
 // 捕获阶段兜底：点击 data-pswp 链接前先初始化 lightbox，
