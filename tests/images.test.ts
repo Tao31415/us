@@ -166,3 +166,17 @@ test('EXIF 逐项跳过空白和不存在的日期，保留有效备选与闰日
     expect(photos['leap.jpg'].date).toBe('2024-02-29');
     expect(photos['none.jpg'].date).toBeUndefined();
   }));
+
+test('照片源完整同步不重写视频清单，不清除视频封面或其他目录', () =>
+  withWorkspace(async (dir) => {
+    await setup(dir);
+    const paths = [
+      'src/data/video-manifest.json',
+      'public/media/covers/kept.webp',
+      'public/media/other/kept.webp',
+    ];
+    for (const file of paths) await Bun.write(join(dir, file), 'untouched');
+    await photo(dir, 'photos/demo/more.jpg');
+    expect(media(dir).code).toBe(0);
+    for (const file of paths) expect(await Bun.file(join(dir, file)).text()).toBe('untouched');
+  }));

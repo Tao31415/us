@@ -1,51 +1,114 @@
 ---
 import site from '../data/site.json';
-import { coverMedia } from '../lib/media';
+import manifest from '../data/video-manifest.json';
+import { albums } from '../lib/albums';
+import { resolveVideos, withCovers } from '../lib/videos';
 
 const base = import.meta.env.BASE_URL;
-// site.json 里 videos 为空数组时 TS 会推断成 never[]，这里显式标注条目类型
-const videos = (site.videos ?? []) as Array<{ bvid: string; title: string }>;
-const items = videos.map((video, i) => {
-  const media = coverMedia(video.bvid);
-  return {
-    ...video,
-    index: i,
-    coverSrc: media ? `${base}${media.src}` : null,
-    width: media?.width,
-    height: media?.height,
-  };
-});
+interface Props {
+  albumSlug?: string;
+}
+const { albumSlug } = Astro.props;
+const related = albumSlug !== undefined;
+const videos = resolveVideos(site.videos, manifest.redirects, albums);
+const items = withCovers(
+  related ? videos.filter((video) => video.album?.slug === albumSlug) : videos,
+  manifest,
+);
+const wide = items.filter(({ cover }) => cover.width >= cover.height);
+const tall = items.filter(({ cover }) => cover.width < cover.height);
+const mixed = wide.length > 0 && tall.length > 0;
+const pair = mixed && items.length === 2;
+const single = items.length === 1;
+const groups = pair
+  ? [{ mode: 'pair', label: '', cards: items }]
+  : [
+      { mode: 'wide', label: '旅行短片', cards: wide },
+      { mode: 'tall', label: '竖屏随拍', cards: tall },
+    ].filter(({ cards }) => cards.length);
+const columns = pair
+  ? items.map(({ cover }) => `minmax(0, ${cover.width / cover.height}fr)`).join(' ')
+  : undefined;
+
+function duration(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${hours ? `${hours}:${pad(minutes)}` : minutes}:${pad(seconds % 60)}`;
+}
 ---
 
 {items.length > 0 && (
-  <section class="section" id="videos" aria-labelledby="videos-title">
+  <section class:list={['section', 'videos', { 'videos--related': related }]} id="videos" aria-labelledby="videos-title">
     <div class="section-topline">
-      <h2 class="eyebrow" id="videos-title"><span>02</span> — {site.videosHeading ?? '影像'}</h2>
-      <p class="section-note">{items.length} 条 · Bilibili</p>
+      <h2 id="videos-title">{!related && <span>03</span>}{related ? '相关影像' : site.videosHeading ?? '影像'}</h2>
+      <p>{items.length} 条</p>
     </div>
-
-    <div class="video-grid">
-      {items.map((video) => (
-        <a
-          class="video-card"
-          style={`--card-order:${video.index}`}
-          href={`https://www.bilibili.com/video/${video.bvid}`}
-          target="_blank"
-          rel="noreferrer noopener"
-          aria-label={`${video.title}（在 Bilibili 新窗口打开）`}
-        >
-          <div class="video-card-cover">
-            {video.coverSrc && (
-              <img src={video.coverSrc} alt="" width={video.width} height={video.height} loading="lazy" decoding="async" />
-            )}
-            <span class="video-card-badge">Bilibili</span>
-          </div>
-          <div class="video-card-body">
-            <span class="video-card-meta">{video.bvid}</span>
-            <h3>{video.title}</h3>
-          </div>
-        </a>
-      ))}
-    </div>
+    {groups.map(({ mode, label, cards }) => (
+      <div class="video-group" data-mode={mode}>
+        {mixed && !pair && <h3>{label}</h3>}
+        <div class="video-grid" data-scroll-row style={columns ? `--pair-columns:${columns}` : undefined}>
+          {cards.map(({ key, album, url, title, platform, cover, durationSec, date, place, description }) => {
+            const first = cover.variants[0];
+            const vertical = cover.width < cover.height;
+            const platformName = platform === 'bilibili' ? 'B 站' : '抖音';
+            const srcset = cover.variants.map(v => `${base}${v.src} ${v.width}w`).join(', ');
+            const sizes = single || pair
+              ? 'auto, (max-width: 600px) 92vw, 65vw'
+              : vertical
+                ? 'auto, (max-width: 600px) 45vw, (max-width: 900px) 23vw, 18vw'
+                : 'auto, (max-width: 600px) 86vw, (max-width: 900px) 46vw, 31vw';
+            const meta = [place, date].filter(Boolean).join(' · ');
+            return (
+              <article id={`video-${key}`} class:list={['video-card', { 'is-vertical': vertical, 'is-featured': single }]}>
+                <a class="video-watch" href={url} target="_blank" rel="noopener noreferrer" draggable="false"
+                  aria-label={`${title}（在${platformName}新窗口打开）`}>
+                  <div class="video-card-cover" style={`aspect-ratio:${cover.width}/${cover.height}`}>
+                    <img data-src={base + first.src} data-srcset={srcset} data-preview={base + cover.placeholder.src}
+                      data-video-cover alt="" width={cover.width} height={cover.height} loading="lazy" decoding="async" sizes={sizes} draggable="false" />
+                    <noscript><img src={base + first.src} srcset={srcset} sizes={sizes} loading="lazy"
+                      width={cover.width} height={cover.height} alt="" /></noscript>
+                    <span class="video-card-badge">{platformName}</span>
+                    <span class="video-play" aria-hidden="true">
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="M4 2.7a1 1 0 0 1 1.5-.86l8.3 5.3a1 1 0 0 1 0 1.72l-8.3 5.3A1 1 0 0 1 4 13.3Z"/></svg>
+                    </span>
+                    {durationSec && <span class="video-duration">{duration(durationSec)}</span>}
+                  </div>
+                </a>
+                <div class="video-card-body">
+                  <button class="video-cover-retry" type="button" data-video-cover-retry hidden>
+                    重新加载封面
+                  </button>
+                  <div class="video-card-title">
+                    <span>{title}</span>
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                      <path d="M3 13 13 3M4 3h9v9" />
+                    </svg>
+                  </div>
+                  {meta && <p>{meta}</p>}
+                  {(single || pair) && description && <p class="video-description">{description}</p>}
+                  <div class="video-card-actions">
+                    {album && (
+                      <a class="video-album" draggable="false"
+                        href={related ? `${base}#video-${key}` : `${base}albums/${encodeURIComponent(album.slug)}/`}
+                        aria-label={related ? `在首页查看《${title}》` : `查看相册《${album.title}》`}>
+                        <span>{related ? '在首页查看' : `相册 · ${album.title}`}</span>
+                        <span aria-hidden="true">→</span>
+                      </a>
+                    )}
+                    <button class="video-share" type="button" data-video-share
+                      data-video-share-url={`${base}#video-${key}`} aria-label={`复制《${title}》的影像链接`}>
+                      分享
+                    </button>
+                  </div>
+                  <input class="video-share-input" data-video-share-input aria-label="影像分享链接" readonly hidden />
+                  <span class="video-share-status sr-only" data-video-share-status role="status" aria-live="polite"></span>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    ))}
   </section>
 )}

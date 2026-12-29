@@ -2,7 +2,8 @@
 import site from '../data/site.json';
 
 const base = import.meta.env.BASE_URL;
-const nav = site.nav ?? [];
+const nav = (site.nav ?? []).filter((item) => item.href !== '#videos');
+if (site.videos.length) nav.push({ label: site.videosHeading ?? '影像', href: '#videos' });
 ---
 
 <header class="site-header" id="site-header">

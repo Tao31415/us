@@ -5,6 +5,7 @@ import audioManifest from '../src/data/audio-manifest.json';
 import site from '../src/data/site.json';
 import { albums } from '../src/lib/albums';
 import { photoMedia } from '../src/lib/media';
+import { withVideoSite } from './video-fixture';
 
 const dist = join(import.meta.dir, '../dist');
 const multiPhotoAlbum = albums.find((item) => item.photos.length > 1);
@@ -507,6 +508,40 @@ test('存储不可用时用户暂停音乐的选择仍在本页生效', async ()
   expect(await page.evaluate(() => document.querySelector('audio')?.paused)).toBe(true);
 });
 
+for (const detail of [false, true]) {
+  test.skipIf(detail ? !multiPhotoAlbum : site.hero.slides.length < 2)(
+    `${detail ? '相册' : '首页'}轮播的悬停和焦点独立暂停，两者都离开后才恢复`,
+    async () => {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.clock.install();
+      if (detail) await page.goto(`/us/albums/${multiPhotoAlbum?.slug}/`);
+      else await home();
+      const hero = page.locator(detail ? '.detail__hero' : '.hero');
+      const inside = hero.locator(detail ? '.detail__open' : '.hero-dot').first();
+      const outside = page.locator(detail ? '.detail__nav a' : '[data-calendar-open]').first();
+      const active = hero.locator(
+        detail ? '.detail__hero-slide.is-active' : '.hero-slide.is-active',
+      );
+      const slide = () => active.getAttribute(detail ? 'data-photo' : 'data-index');
+      const interval = Number(await hero.getAttribute('data-interval'));
+      const first = await slide();
+      expect(first).toBeTruthy();
+      await inside.focus();
+      await hero.hover();
+      await outside.hover();
+      await page.clock.fastForward(interval);
+      expect((await slide()) === first, '焦点仍在轮播中').toBe(true);
+      await hero.hover();
+      await outside.focus();
+      await page.clock.fastForward(interval);
+      expect((await slide()) === first, '鼠标仍在轮播上').toBe(true);
+      await outside.hover();
+      await page.clock.fastForward(interval);
+      expect((await slide()) === first).toBe(false);
+    },
+  );
+}
+
 test.skipIf(!multiPhotoAlbum)('正常动画模式下相册按时切换，悬停暂停，指针离开后继续', async () => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.clock.install();
@@ -761,8 +796,10 @@ test.skipIf(!multiPhotoAlbum)('看图时停止轮播，切换照片后没有原�
   expect(await initial.getAttribute('data-photo')).toBe(photo);
   await page.locator('.pswp__button--back').click();
   await page.locator('.pswp').waitFor({ state: 'detached' });
-  // 关闭按钮下方仍是首图，先移开指针，避免触发原有的悬停暂停。
-  await page.locator('.detail__nav a').first().hover();
+  // 关闭后首图可能同时保留焦点和悬停。两者都离开后才应恢复轮播。
+  const returnLink = page.locator('.detail__nav a').first();
+  await returnLink.hover();
+  await returnLink.focus();
   await page.clock.fastForward(interval);
   expect(await initial.getAttribute('data-photo')).not.toBe(photo);
 });
@@ -1307,21 +1344,29 @@ test.skipIf(!dated.length)('日历复制干净的分享地址，剪贴板不可�
 });
 
 test.skipIf(!dated.length || site.hero.slides.length < 2)(
-  '日历与当日照片打开期间暂停首页自动翻页，关闭后恢复',
+  '日历与当日照片打开期间暂停首页自动翻页，关闭后悬停仍暂停，移开恢复',
   async () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.clock.install();
     await home();
-    await page.locator('[data-calendar-open]').click();
+    const trigger = page.locator('[data-calendar-open]');
+    await trigger.click();
+    await page.locator('#calendar-dialog[open]').waitFor();
     const index = page.locator('[data-current]');
     const original = await index.textContent();
     await page.clock.fastForward(site.hero.intervalMs + 100);
     expect(await index.textContent()).toBe(original);
     await page.locator('.calendar-day--has').last().click();
+    await page.locator('#day-dialog[open]').waitFor();
     await page.clock.fastForward(site.hero.intervalMs + 100);
     expect(await index.textContent()).toBe(original);
     await page.keyboard.press('Escape');
     await page.locator('#day-dialog').waitFor({ state: 'hidden' });
+    // 日期按钮下方是轮播，关闭后指针可能仍悬停在轮播上。分别验证悬停和移开。
+    await page.locator('.hero').hover();
+    await page.clock.fastForward(site.hero.intervalMs + 100);
+    expect(await index.textContent()).toBe(original);
+    await trigger.hover();
     await page.clock.fastForward(site.hero.intervalMs + 100);
     expect(await index.textContent()).not.toBe(original);
   },
@@ -1763,3 +1808,463 @@ test.skipIf(!dated.length)('日历灯箱开场时快速后退再前进，旧关�
   await page.locator('.pswp').waitFor({ state: 'detached' });
   expect(await page.locator('#day-dialog').isVisible()).toBe(true);
 });
+
+test('影像为空时同时隐藏入口和列表', () =>
+  withVideoSite(page, 'empty', async () => {
+    await home();
+    expect(await page.locator('#videos,.site-nav a[href="/us/#videos"]').count()).toBe(0);
+  }));
+
+test('影像按封面方向分组，断点两侧可完整浏览，播放提示和播放器可见', () =>
+  withVideoSite(page, 'mixed', async () => {
+    await home();
+    const nav = page.getByRole('link', { name: '影像', exact: true });
+    expect(await nav.count()).toBe(1);
+    await nav.click();
+    const section = page.locator('#videos');
+    expect(await section.locator('.video-card').count()).toBe(8);
+    expect(await section.getByText('旅行短片', { exact: true }).count()).toBe(1);
+    expect(await section.getByText('竖屏随拍', { exact: true }).count()).toBe(1);
+    expect(await section.innerText()).not.toContain('BV1');
+    const first = section.locator('.video-card').first();
+    expect(await first.innerText()).toContain('1:02:05');
+    expect(await first.innerText()).toContain('东山岛');
+    expect(
+      await section.locator('.video-grid').last().locator('.video-card').first().innerText(),
+    ).toContain('0:42');
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [600, 800],
+      [601, 860],
+      [900, 900],
+      [901, 800],
+      [915, 412],
+      [1440, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await section.evaluate((el) => el.scrollIntoView());
+      const layout = await page.evaluate(() => {
+        const header = document.querySelector('.site-header')?.getBoundingClientRect();
+        const top = document.querySelector('#videos-title')?.getBoundingClientRect().top ?? 0;
+        const grids = Array.from(document.querySelectorAll<HTMLElement>('.video-grid'), (row) => {
+          row.scrollLeft = 0;
+          const cards = Array.from(row.querySelectorAll<HTMLElement>('.video-card-cover'));
+          const rect = cards[0].getBoundingClientRect();
+          return {
+            first: rect.width,
+            ratio: rect.width / rect.height,
+            visible: cards.filter((c) => {
+              const r = c.getBoundingClientRect();
+              return (
+                r.left >= row.getBoundingClientRect().left - 1 &&
+                r.right <= row.getBoundingClientRect().right + 1 &&
+                Math.abs(r.top - rect.top) < 1
+              );
+            }).length,
+            scrollable: row.scrollWidth > row.clientWidth,
+          };
+        });
+        return {
+          grids,
+          overflow: document.documentElement.scrollWidth > innerWidth,
+          clear: top >= (header?.bottom ?? 0),
+        };
+      });
+      expect(layout.overflow, String(width)).toBe(false);
+      expect(layout.clear, String(width)).toBe(true);
+      const [wide, portrait] = layout.grids;
+      expect(wide.visible, String(width)).toBe(width <= 600 ? 1 : width <= 900 ? 2 : 3);
+      expect(portrait.visible, String(width)).toBe(width <= 600 ? 2 : width <= 900 ? 4 : 5);
+      expect(wide.scrollable).toBe(width <= 600);
+      expect(portrait.scrollable).toBe(width <= 600);
+      expect(wide.ratio).toBeCloseTo(16 / 9, 2);
+      expect(portrait.ratio).toBeCloseTo(9 / 16, 2);
+      if (width === 390) {
+        expect(wide.first).toBeGreaterThan(310);
+        expect(portrait.first).toBeGreaterThanOrEqual(158);
+      }
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.locator('.player-toggle').click({ trial: true });
+      await section.locator('.video-card').last().click({ trial: true });
+    }
+  }));
+
+for (const sample of ['one', 'portrait', 'pair'] as const) {
+  test(`影像精选与横竖并排 · ${sample}`, () =>
+    withVideoSite(page, sample, async () => {
+      await home();
+      await page.getByRole('link', { name: '影像', exact: true }).click();
+      expect(await page.locator('#videos h3').count()).toBe(0);
+      if (sample !== 'portrait')
+        expect(await page.locator('.video-description').innerText()).toContain('日落');
+      for (const width of [320, 390, 601, 915, 1440]) {
+        await page.setViewportSize({ width, height: 760 });
+        const boxes = await page.locator('.video-card-cover').evaluateAll((cards) =>
+          cards.map((card) => {
+            const { x, y, width, height } = card.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+        );
+        expect(boxes).toHaveLength(sample === 'pair' ? 2 : 1);
+        for (const box of boxes) {
+          expect(box.x).toBeGreaterThan(0);
+          expect(box.x + box.width).toBeLessThan(width);
+        }
+        if (sample === 'pair') {
+          if (width > 600) {
+            expect(Math.abs(boxes[0].height - boxes[1].height)).toBeLessThan(1);
+            expect(boxes[0].y).toBe(boxes[1].y);
+          } else expect(boxes[1].y).toBeGreaterThan(boxes[0].y + boxes[0].height);
+        }
+      }
+    }));
+}
+
+async function mockVideoPages() {
+  const targets: string[] = [];
+  await page.context().route(/^https:\/\/(?:www\.)?(?:bilibili|douyin)\.com\//, (route) => {
+    targets.push(route.request().url());
+    return route.fulfill({ contentType: 'text/html', body: '<title>视频</title>' });
+  });
+  return targets;
+}
+
+async function dragVideoRow(release: 'inside' | 'outside') {
+  const row = page.locator('.video-grid').first();
+  await row.evaluate((el) => (el.scrollLeft = 0));
+  const rect = await row.locator('.video-card').first().boundingBox();
+  if (!rect) throw Error('缺少影像卡片');
+  await page.mouse.move(rect.x + rect.width - 30, rect.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(release === 'inside' ? rect.x + 22 : 2, rect.y + 60, { steps: 12 });
+  await page.mouse.up();
+  expect(await row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
+}
+
+test('影像拖动不误开，回车打开分 P，再点击抖音，保留位置与音乐', () =>
+  withVideoSite(page, 'mixed', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const targets = await mockVideoPages();
+    await home();
+    await play();
+    await page.getByRole('link', { name: '影像', exact: true }).click();
+    const card = page.getByRole('link', { name: /海岸公路.*B 站.*新窗口/ });
+    await dragVideoRow('inside');
+    expect(targets).toEqual([]);
+    await card.focus();
+    expect(await card.evaluate((el) => el.matches(':focus'))).toBe(true);
+    const clip = page.getByRole('link', { name: /晨雾里的灯塔.*抖音.*新窗口/ });
+    for (const link of [card, clip]) {
+      await link.scrollIntoViewIfNeeded();
+      const top = await page.evaluate(() => scrollY);
+      const popup = page.waitForEvent('popup', { timeout: 5000 });
+      if (link === card) await page.keyboard.press('Enter');
+      else await link.click();
+      const opened = await popup;
+      await opened.waitForLoadState();
+      expect(await opened.evaluate(() => window.opener)).toBeNull();
+      await opened.close();
+      expect(Math.abs((await page.evaluate(() => scrollY)) - top)).toBeLessThan(2);
+      expect(await page.evaluate(() => document.querySelector('audio')?.paused)).toBe(false);
+    }
+    expect(targets).toEqual([
+      'https://www.bilibili.com/video/BV1abcdefghj/?p=2',
+      'https://www.douyin.com/video/7390123456789012345',
+    ]);
+  }));
+
+test('影像拖到横滑区外松手后，首次回车和切到宽屏后的首次点击都能打开作品', () =>
+  withVideoSite(page, 'mixed', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const targets = await mockVideoPages();
+    await home();
+    await page.getByRole('link', { name: '影像', exact: true }).click();
+    const row = page.locator('.video-grid').first();
+    const card = row.locator('.video-watch').first();
+    const href = await card.evaluate((link: HTMLAnchorElement) => link.href);
+    for (const action of ['enter', 'resize']) {
+      await dragVideoRow('outside');
+      if (action === 'resize') {
+        await page.setViewportSize({ width: 1024, height: 768 });
+        expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      const popup = page.waitForEvent('popup', { timeout: 5000 });
+      if (action === 'enter') await card.press('Enter');
+      else await card.click();
+      const opened = await popup;
+      await opened.waitForLoadState();
+      expect(opened.url()).toBe(href);
+      await opened.close();
+    }
+    expect(targets).toHaveLength(2);
+  }));
+
+test('影像锚点定位后横滑到另一条作品，浏览器后退恢复离开时的位置和焦点', () =>
+  withVideoSite(page, 'linked', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/us/albums/${encodeURIComponent(albums[0].slug)}/`);
+    const selected = '#video-bilibili-BV1abcdefghj-p2';
+    const first = page.locator(`${selected} .video-album`);
+    const arrivedHome = async () => {
+      await page.locator('.hero.is-enhanced').waitFor();
+      await waitForTransition();
+      expect(new URL(page.url()).hash).toBe(selected);
+    };
+    const arrivedAtAlbum = async () => {
+      await page.locator('.videos--related').waitFor();
+      await waitForTransition();
+    };
+    await first.click();
+    await arrivedHome();
+    const row = page.locator('.video-grid').first();
+    expect(await row.evaluate((el) => el.scrollLeft)).toBe(0);
+    const link = page.locator('#video-bilibili-BV1abcdefghj .video-album');
+    await link.scrollIntoViewIfNeeded();
+    const position = () => row.evaluate((el) => ({ left: el.scrollLeft, top: window.scrollY }));
+    const before = await position();
+    expect(before.left).toBeGreaterThan(100);
+    await link.click();
+    await arrivedAtAlbum();
+    // 同一个锚点第二次进入首页，保留第一张的位置，不能覆盖上一次横滑记录。
+    await first.click();
+    await arrivedHome();
+    expect((await position()).left).toBe(0);
+    await first.click();
+    await arrivedAtAlbum();
+    await page.goBack();
+    await arrivedHome();
+    expect((await position()).left).toBe(0);
+    expect(await first.evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.goBack();
+    await arrivedAtAlbum();
+    await page.goBack();
+    await arrivedHome();
+    expect(await position()).toEqual(before);
+    expect(await link.evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.goForward();
+    await arrivedAtAlbum();
+    await page.goForward();
+    await arrivedHome();
+    expect((await position()).left).toBe(0);
+    expect(await first.evaluate((el) => el.matches(':focus'))).toBe(true);
+  }));
+
+test('影像与相册双向跳转定位到具体分 P，返回恢复横滑位置，播放链接独立', () =>
+  withVideoSite(page, 'linked', async () => {
+    const targets = await mockVideoPages();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await home();
+    await play();
+    const audio = await page.locator('audio').elementHandle();
+    await page.getByRole('link', { name: '影像', exact: true }).click();
+    const row = page.locator('.video-grid').first();
+    const card = page.locator('#video-bilibili-BV1abcdefghj');
+    const link = card.locator('.video-album');
+    const path = `/us/albums/${encodeURIComponent(albums[0].slug)}/`;
+    expect(await page.locator('.video-album').count()).toBe(3);
+    expect(await link.getAttribute('href')).toBe(path);
+    await link.scrollIntoViewIfNeeded();
+    const left = await row.evaluate((el) => el.scrollLeft);
+    expect(left).toBeGreaterThan(100);
+    await link.click();
+    const related = page.locator('.videos--related');
+    await related.waitFor();
+    expect(new URL(page.url()).pathname).toBe(path);
+    expect(await related.locator('h2').innerText()).toBe('相关影像');
+    expect(
+      await related.locator('.video-card').evaluateAll((items) => items.map((el) => el.id)),
+    ).toEqual([
+      'video-bilibili-BV1abcdefghj-p2',
+      'video-bilibili-BV1abcdefghj',
+      'video-douyin-7390123456789012345',
+    ]);
+    expect(await page.locator('#album-gallery a[data-pswp]').count()).toBe(albums[0].photos.length);
+    await page.locator('.detail__nav a').first().click();
+    await page.locator('.hero.is-enhanced').waitFor();
+    await waitForTransition();
+    expect(await row.evaluate((el) => el.scrollLeft)).toBeCloseTo(left, 0);
+    await link.press('Enter');
+    await related.waitFor();
+    const back = related.getByRole('link', { name: '在首页查看《海岸公路》' });
+    await back.click();
+    const selected = page.locator('#video-bilibili-BV1abcdefghj-p2');
+    await page.locator('.hero.is-enhanced').waitFor();
+    await waitForTransition();
+    expect(new URL(page.url()).hash).toBe('#video-bilibili-BV1abcdefghj-p2');
+    expect(
+      await selected.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && r.top >= 60 && r.top < innerHeight;
+      }),
+    ).toBe(true);
+    expect(
+      await page.evaluate(
+        (original) =>
+          original === document.querySelector('audio') && !document.querySelector('audio')?.paused,
+        audio,
+      ),
+    ).toBe(true);
+    expect(targets).toEqual([]);
+    const popup = page.waitForEvent('popup', { timeout: 5000 });
+    await selected.locator('.video-watch').click();
+    const opened = await popup;
+    await opened.waitForLoadState();
+    await opened.close();
+    expect(targets).toEqual(['https://www.bilibili.com/video/BV1abcdefghj/?p=2']);
+    if (albums[1]) {
+      await page.goto(`/us/albums/${encodeURIComponent(albums[1].slug)}/`);
+      expect(await page.locator('#videos').count()).toBe(0);
+    }
+  }));
+
+test('影像分享复制稳定锚点，剪贴板不可用时仍可手动复制', () =>
+  withVideoSite(page, 'linked', async () => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            if (document.body.dataset.copied) throw Error('clipboard unavailable');
+            document.body.dataset.copied = text;
+          },
+        },
+      });
+    });
+    await home();
+    await page.getByRole('link', { name: '影像', exact: true }).click();
+    const button = page.locator('[data-video-share]').first();
+    const expected = new URL('/us/#video-bilibili-BV1abcdefghj-p2', page.url()).href;
+    await button.click();
+    expect(await page.locator('body').getAttribute('data-copied')).toBe(expected);
+    await button.click();
+    const input = page.locator('[data-video-share-input]').first();
+    await input.waitFor({ state: 'visible' });
+    expect(await input.inputValue()).toBe(expected);
+  }));
+
+test('影像清晰封面失败后可手动重试，成功后隐藏重试按钮', () =>
+  withVideoSite(page, 'mixed', async () => {
+    let failed = false;
+    await page.route(/\/media\/covers\/.*-\d+\.webp(?:\?.*)?$/, async (route) => {
+      const url = route.request().url();
+      if (!url.includes('cover-retry') && !failed) {
+        failed = true;
+        return route.abort();
+      }
+      return route.fallback();
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await home();
+    await page.getByRole('link', { name: '影像', exact: true }).click();
+    const retry = page.locator('[data-video-cover-retry]').first();
+    await retry.waitFor({ state: 'visible' });
+    const image = retry.locator('xpath=ancestor::article').locator('img[data-video-cover]');
+    await retry.click();
+    await page.waitForFunction(
+      (element) =>
+        element instanceof HTMLImageElement && element.complete && element.naturalWidth > 0,
+      await image.elementHandle(),
+    );
+    expect(await retry.isHidden()).toBe(true);
+    expect(await image.getAttribute('src')).toContain('cover-retry=1');
+  }));
+
+for (const [width, height] of [
+  [390, 800],
+  [1440, 680],
+]) {
+  test(`影像性能 · ${width}px：十二张不同封面首屏零请求，滚动到末尾后再解码远处的封面`, () =>
+    withVideoSite(page, 'many', async () => {
+      const requests = new Set<string>();
+      const external: string[] = [];
+      await page.context().route(
+        (url) => url.origin !== server.url.origin,
+        (route) => {
+          external.push(new URL(route.request().url()).hostname);
+          return route.abort();
+        },
+      );
+      page.on('request', (req) => {
+        const path = new URL(req.url()).pathname;
+        if (path.startsWith('/us/media/covers/')) requests.add(path);
+      });
+      await page.setViewportSize({ width, height });
+      await home();
+      const images = page.locator('#videos img[data-preview]');
+      expect(await images.count()).toBe(12);
+      expect(await page.locator('#videos img[src]').count(), String(width)).toBe(0);
+      expect(requests.size, String(width)).toBe(0);
+      await page.locator('#videos').evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      const decoded = async (index: number) => {
+        await page.waitForFunction((i) => {
+          const img = document.querySelectorAll<HTMLImageElement>('#videos img[data-preview]')[i];
+          return img.complete && img.naturalWidth > 0 && !img.classList.contains('is-loading');
+        }, index);
+      };
+      await decoded(0);
+      const last = images.last();
+      expect(await last.getAttribute('src')).toBeNull();
+      const loaded = await page.locator('#videos img[src]').count();
+      expect(loaded).toBeLessThan(12);
+      expect(requests.size).toBeGreaterThan(0);
+      expect(requests.size).toBeLessThanOrEqual(loaded * 2);
+      await last.evaluate((el) =>
+        el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'end' }),
+      );
+      await decoded(11);
+      expect(
+        requests.has(
+          await last.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname),
+        ),
+      ).toBe(true);
+      expect(external).toEqual([]);
+    }));
+}
+
+test('影像慢网先显示预览，清晰图解码后淡入，失败仍保留完整封面占位', () =>
+  withVideoSite(page, 'mixed', async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const gate = Promise.withResolvers<void>();
+    const requested: string[] = [];
+    await page.route(/\/media\/covers\/.*-\d+\.webp$/, async (route) => {
+      requested.push(route.request().url());
+      await gate.promise;
+      if (/-(320|640)\.webp$/.test(route.request().url())) return route.abort();
+      await route.fallback();
+    });
+    try {
+      await home();
+      expect(requested).toHaveLength(0);
+      await page.locator('#videos').evaluate((el) => el.scrollIntoView({ behavior: 'instant' }));
+      const selector = '.video-grid .video-card:first-child:not(.is-vertical) img[data-preview]';
+      await page.locator(`${selector}[src]`).waitFor({ state: 'attached' });
+      expect(
+        await page
+          .locator(selector)
+          .evaluate((el) => getComputedStyle(el.parentElement ?? el).backgroundImage),
+      ).toContain('-lqip.webp');
+      await checkFade([selector], gate.resolve);
+      const portrait = '.is-vertical img[data-preview]';
+      await page.locator(portrait).first().scrollIntoViewIfNeeded();
+      await page.waitForFunction((s) => {
+        const img = document.querySelector<HTMLImageElement>(s);
+        return img?.hasAttribute('src') && img.complete && !img.naturalWidth;
+      }, portrait);
+      expect(
+        await page
+          .locator(portrait)
+          .first()
+          .evaluate((el) => getComputedStyle(el).opacity),
+      ).toBe('0');
+      expect(
+        await page
+          .locator(portrait)
+          .first()
+          .evaluate((el) => getComputedStyle(el.parentElement ?? el).backgroundImage),
+      ).toContain('-lqip.webp');
+    } finally {
+      gate.resolve();
+    }
+  }));

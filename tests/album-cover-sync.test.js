@@ -126,6 +126,12 @@ class FakeElement {
   }
 
   matches(selector) {
+    if (selector === ':focus-within') {
+      for (let el = document.activeElement; el; el = el.parentElement) {
+        if (el === this) return true;
+      }
+      return false;
+    }
     const parts = selector.trim().split(/\s+/);
     if (!matchesSimple(this, parsePart(parts.at(-1)))) return false;
     let ancestor = this.parentElement;
@@ -204,7 +210,9 @@ function buildDetailDom(slug, files, landscape) {
     return slide;
   });
   const caption = new FakeElement('figcaption', { dataset: { heroCaption: '' } });
+  const open = new FakeElement('button', { classes: ['detail__open'] });
   hero.appendChild(media);
+  hero.appendChild(open);
   hero.appendChild(caption);
 
   const grid = new FakeElement('div', { classes: ['detail__gallery'] });
@@ -217,7 +225,7 @@ function buildDetailDom(slug, files, landscape) {
   gallery.appendChild(hero);
   gallery.appendChild(grid);
   root.appendChild(gallery);
-  return { root, gallery, hero, media, grid, caption, slides };
+  return { root, gallery, hero, media, grid, caption, slides, open };
 }
 
 function buildHomeDom(slug, photos) {
@@ -356,7 +364,7 @@ describe('首页封面与详情轮播同步', () => {
     const beforeIndex = order.indexOf(activeBefore?.dataset.photo);
     const expectedNext = order[(beforeIndex + 1) % order.length];
 
-    // 捕获轮播定时器回调，手动触发一次“下一张”
+    // 聚焦首图时保持当前封面，移出后才同步下一张。
     const intervalFns = [];
     globalThis.setInterval = (fn) => {
       intervalFns.push(fn);
@@ -365,6 +373,10 @@ describe('首页封面与详情轮播同步', () => {
     globalThis.clearInterval = () => {};
     initAlbumHero();
     expect(intervalFns.length).toBe(1);
+    document.activeElement = detail.open;
+    intervalFns[0]();
+    expect(getAlbumCover(slug, FILES, LANDSCAPE)).toBe(activeBefore.dataset.photo);
+    document.activeElement = detail.grid;
     intervalFns[0]();
 
     expect(getAlbumCover(slug, FILES, LANDSCAPE)).toBe(expectedNext);

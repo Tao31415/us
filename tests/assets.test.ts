@@ -3,8 +3,10 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import audio from '../src/data/audio-manifest.json';
 import site from '../src/data/site.json';
+import videoManifest from '../src/data/video-manifest.json';
 import { albums } from '../src/lib/albums';
-import { coverMedia, heroMedia, photoMedia } from '../src/lib/media';
+import { heroMedia, photoMedia } from '../src/lib/media';
+import { resolveVideos, withCovers } from '../src/lib/videos';
 
 const root = join(import.meta.dir, '..', process.env.TEST_DIST === '1' ? 'dist' : 'public');
 
@@ -36,7 +38,7 @@ async function checkWebp(src: string, width?: number, height?: number) {
   if (height !== undefined) expect(info.height).toBe(height);
 }
 
-test('首页轮播包含横向大图、小图和占位图，视频封面尺寸与清单一致', async () => {
+test('首页轮播包含横向大图、小图和占位图', async () => {
   expect(site.hero.slides.length).toBeGreaterThan(0);
   for (const { image } of site.hero.slides) {
     const hero = heroMedia(image);
@@ -47,9 +49,90 @@ test('首页轮播包含横向大图、小图和占位图，视频封面尺寸�
     await checkWebp(hero.srcSmall, hero.smallWidth, hero.smallHeight);
     await checkWebp(hero.placeholder);
   }
-  for (const { bvid } of site.videos as { bvid: string }[]) {
-    const cover = coverMedia(bvid);
-    if (cover) await checkWebp(cover.src, cover.width, cover.height);
+});
+
+test('每条视频均有封面，预览与各档尺寸对应，构建页面引用本地图片和规范播放页', async () => {
+  const videos = withCovers(
+    resolveVideos(site.videos, videoManifest.redirects, albums),
+    videoManifest,
+  );
+  expect(videos).toHaveLength(site.videos.length);
+  expect(Object.keys(videoManifest.covers)).toHaveLength(videos.length);
+  for (const { cover } of videos) {
+    for (const item of [...cover.variants, cover.placeholder])
+      await checkWebp(item.src, item.width, item.height);
+  }
+  if (process.env.TEST_DIST !== '1') return;
+  const home = await Bun.file(join(root, 'index.html')).text();
+  const links: string[] = [];
+  const images = new Map<string, Record<string, string>>();
+  let navigation = 0;
+  let href = '';
+  new HTMLRewriter()
+    .on('.site-nav a[href="/us/#videos"]', {
+      element() {
+        navigation++;
+      },
+    })
+    .on('#videos a.video-watch', {
+      element(el) {
+        href = el.getAttribute('href') ?? '';
+        links.push(href);
+        expect(el.getAttribute('target')).toBe('_blank');
+        expect(el.getAttribute('rel')?.split(/\s+/).sort()).toEqual(['noopener', 'noreferrer']);
+      },
+    })
+    .on('#videos .video-card img[data-preview]', {
+      element(el) {
+        images.set(href, Object.fromEntries(el.attributes));
+      },
+    })
+    .transform(home);
+  expect(links.sort()).toEqual(videos.map((v) => v.url).sort());
+  expect(navigation).toBe(videos.length ? 1 : 0);
+  const relatedLinks = (html: string) => {
+    const result: string[] = [];
+    let key = '';
+    new HTMLRewriter()
+      .on('#videos .video-card', {
+        element(el) {
+          key = el.getAttribute('id') ?? '';
+        },
+      })
+      .on('#videos .video-album', {
+        element(el) {
+          expect(el.getAttribute('target')).toBeNull();
+          result.push(`${key}:${el.getAttribute('href')}`);
+        },
+      })
+      .transform(html);
+    return result.sort();
+  };
+  expect(relatedLinks(home)).toEqual(
+    videos
+      .flatMap((v) =>
+        v.album ? [`video-${v.key}:/us/albums/${encodeURIComponent(v.album.slug)}/`] : [],
+      )
+      .sort(),
+  );
+  for (const album of albums) {
+    const detail = await Bun.file(join(root, 'albums', album.slug, 'index.html')).text();
+    const related = videos.filter((v) => v.album?.slug === album.slug);
+    expect(detail.includes('id="videos"')).toBe(related.length > 0);
+    expect(relatedLinks(detail)).toEqual(
+      related.map((v) => `video-${v.key}:/us/#video-${v.key}`).sort(),
+    );
+  }
+  for (const { url, cover } of videos) {
+    expect(images.get(url)).toMatchObject({
+      'data-src': `/us/${cover.variants[0].src}`,
+      'data-srcset': cover.variants.map((item) => `/us/${item.src} ${item.width}w`).join(', '),
+      'data-preview': `/us/${cover.placeholder.src}`,
+      width: String(cover.width),
+      height: String(cover.height),
+      loading: 'lazy',
+    });
+    expect(images.get(url)?.sizes).toBeTruthy();
   }
 });
 

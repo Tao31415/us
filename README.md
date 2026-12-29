@@ -13,13 +13,15 @@ make dev        # 按 MEDIA_DIR 预处理并同步数据，启动本地预览
 
 ## Make 快捷命令
 
-| 命令              | 说明                                                                       |
-| ----------------- | -------------------------------------------------------------------------- |
-| `make dev`        | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
-| `make check-hero` | 快速照片检查：hero 照片必须是横图（宽 > 高）                               |
-| `make media`      | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
-| `make audio`      | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
-| `make deploy`     | 仅照片变更的快速部署：check-hero → commit → push                           |
+| 命令                | 说明                                                                       |
+| ------------------- | -------------------------------------------------------------------------- |
+| `make dev`          | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
+| `make check-hero`   | 快速照片检查：hero 照片必须是横图（宽 > 高）                               |
+| `make media`        | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
+| `make videos`       | 生成独立视频清单与多尺寸 WebP，`REFRESH=1` 可刷新自动获取的封面            |
+| `make check-videos` | 离线校验视频配置、链接、清单与图片                                         |
+| `make audio`        | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
+| `make deploy`       | 仅照片变更的快速部署：check-hero → commit → push                           |
 
 快速部署可自定义提交信息（默认模板 `photos: update photos YYYY-MM-DD`）：
 
@@ -55,7 +57,7 @@ bun run test:all                              # 快速回归 → 构建 → 产�
 | --------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
 | hero / 相册原图 | `MEDIA_DIR`，默认 `/Users/mac/Pictures/us/media` | `public/media/**` + `media-manifest.json`（并同步 `site.json` / `albums.json`） |
 | 音乐源          | `AUDIO_DIR`，默认 `/Users/mac/Pictures/us/audio` | `public/audio/*.m4a` + `audio-manifest.json`                                    |
-| B 站封面        | 仓库内 `src/media/covers/`（脚本拉取）           | 同左                                                                            |
+| 视频封面        | 仓库内 `src/media/covers/`（手选图或 B 站缓存）  | 同左、`public/media/covers/**`、`src/data/video-manifest.json`                  |
 
 ```sh
 make media MEDIA_DIR=/path/to/media   # 原图 → WebP
@@ -135,8 +137,6 @@ bun run build:font "额外文字"
 - `hero/`：hero 轮播图
 - `photos/<slug>/`：相册照片
 
-B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/media/covers/`。
-
 `make media` 运行 `scripts/optimize-images.ts`（sharp）生成到 `public/media/`：
 
 - hero：1600px / 2800px WebP、32px 模糊占位图
@@ -156,9 +156,23 @@ B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/m
 `site.json` / `albums.json` 里的标题、日期、描述、图注等手填字段由你维护（同步时会保留），
 其中 `hero.slides` 与相册/照片列表会在每次 `make media` 时按源目录同步。
 
+### 影像与视频封面
+
+在 [站点配置](src/data/site.json) 的 `videos` 数组中按顺序填写 `title` 和 `url`。B 站兼容旧字段 `bvid`，分 P 用播放页的 `?p=2`。抖音作品编号保留在链接中。两平台的分享短链只在首次本地导入时展开，解析失败时请换完整播放页。
+
+1. 如需手选封面，把可公开的 JPG、PNG、WebP 或 AVIF 放入 `src/media/covers/`，在条目中用 `cover` 填文件名。B 站未指定时先查本地缓存，再尝试取图。抖音需手选图片，可省略 `cover` 并使用 `<作品编号>.jpg`。
+2. 运行 `make videos` 更新清单和图片，或用 `make videos REFRESH=1` 刷新 B 站自动封面。再运行 `make check-videos` 离线检查。只预览时用 `make dev MEDIA_DIR=''`，无需原图。
+3. 一起提交配置、`src/media/covers/`、`public/media/covers/` 和 `src/data/video-manifest.json`。视频变更走常规流程，不能用 `make deploy`。构建不会连接视频平台，缺图或清单过期会报错。
+
+列表为空时，首页隐藏「影像」和导航入口。有作品时，访客可从 `/us/#videos` 浏览，点击封面或片名在新窗口前往对应平台。
+
+每张影像卡片的「分享」会复制稳定的 `/us/#video-...` 地址。浏览器拒绝剪贴板权限时，页面会显示可选中的链接输入框。清晰封面下载失败会保留模糊占位，并提供「重新加载封面」按钮；重试只重新请求当前卡片，不会触发平台请求。
+
+要把作品放进某本相册，在视频条目中填可选的 `albumSlug`，值取自 [albums.json](src/data/albums.json) 对应相册的 `slug`。同一本相册可以关联多条作品。首页卡片下方会出现相册链接，相册首图下方会显示「相关影像」。点击「在首页查看」可定位到原作品或具体分 P。省略这个字段的作品只展示在首页。相册目录改名或删除后，记得同步更新或去掉关联并运行 `make check-videos`。详见[影像模块分析与优化方案](docs/video-improvements.md)。
+
 ### 照片预览与加载
 
-- 首页和相册轮播先确定顺序，再优先加载当前图，自动播放时低优先级预取下一张。轮播滚出屏幕后暂停翻页和后续预取。
+- 首页和相册轮播先确定顺序，再优先加载当前图，自动播放时低优先级预取下一张。鼠标悬停或焦点在轮播内时暂停自动翻页，两者都移出后才恢复。轮播滚出屏幕后暂停翻页和后续预取。
 - 相册网格、日历照片距离视口 400px 以内时，才加载占位图并按显示尺寸选择清晰图。点击封面进入相册或打开全屏看图时，优先沿用已有的缩略图。
 - 清晰图解码完成后在预览上淡入，下载失败时保留预览。已显示的缓存图不会重新变模糊。开启系统「减少动态效果」后直接显示清晰图并停用自动轮播。
 
@@ -243,7 +257,7 @@ make deploy
 
 1. 先执行 `make check-hero`，hero 有竖图会直接中止
 2. 只允许 `public/media/**`、`public/audio/**`、`src/data/site.json`、`src/data/albums.json`、
-   两个 manifest、`src/media/covers/**` 有改动；
+   照片与音频清单、`src/media/covers/**` 有改动；
    检测到其它文件（代码、样式、脚本、配置等）改动会列出并中止，不会误提交
 3. 要求当前在 `main` 分支
 4. 只暂存这些路径，用模板 commit message 提交，然后 `git push origin main`
@@ -254,9 +268,9 @@ make deploy
 ```
 src/
   components/   Hero.astro（轮播）、MusicPlayer.astro、AlbumGrid、CalendarDialog、GalleryMode 等
-  data/         site.json（站点/hero 配置）、albums.json（相册）、两个 media/audio manifest
+  data/         site.json（站点/hero 配置）、albums.json（相册）、照片、音频、视频清单
   layouts/      BaseLayout.astro
-  media/covers/ B 站视频封面（脚本拉取，入库）
+  media/covers/ 视频封面（手选图片或 B 站缓存，入库）
   pages/        index.astro、albums/[slug].astro
   scripts/      hero.js、gallery-mode.js、music-player.js、calendar-dialog.js 等前端脚本
   styles/       global.css、tokens.css、hero-font.css（生成）
@@ -265,7 +279,8 @@ scripts/
   optimize-images.ts   图片预处理（MEDIA_DIR 原图 → public/media WebP）
   optimize-audio.ts    音频预处理（AUDIO_DIR 源 → public/audio m4a，需 ffmpeg）
   build-hero-font.ts   hero 标题字体按需子集化
-  fetch-bili-covers.ts 拉取 B 站视频封面
+  prepare-videos.ts    本地准备封面与独立清单
+  check-videos.ts      离线检查视频配置及产物
   deploy-photos.sh      仅照片/音频产物变更的快速部署
 public/media/           预处理生成的 WebP（入库）
 public/audio/           音乐 m4a（入库）

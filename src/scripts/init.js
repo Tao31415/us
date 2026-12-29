@@ -11,6 +11,8 @@ import { randomizeAlbumCovers } from './randomize-album-covers.js';
 import { initScrollRow } from './scroll-row.js';
 import { shuffleAlbumGallery } from './shuffle-album.js';
 import { initTransitions } from './transitions.js';
+import { initVideoCoverRetry } from './video-cover-retry.js';
+import { initVideoShare } from './video-share.js';
 
 let initialized = false;
 let stopPreviews;
@@ -24,6 +26,8 @@ function initAll() {
   initHero();
   initAlbumHero();
   stopPreviews = initPhotoPreviews(document);
+  initVideoCoverRetry();
+  initVideoShare();
   initFilter();
   initGalleryModes();
   initScrollRow();

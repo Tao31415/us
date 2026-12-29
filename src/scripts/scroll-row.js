@@ -9,10 +9,11 @@ export function initScrollRow() {
     let startLeft = 0;
 
     row.addEventListener('pointerdown', (event) => {
+      // 在行外松手时，上一轮拖动的 click 不会经过这里。任何新的按下都要重置。
+      moved = false;
       if (event.pointerType !== 'mouse' || event.button !== 0 || row.scrollWidth <= row.clientWidth)
         return;
       dragging = true;
-      moved = false;
       startX = event.clientX;
       startLeft = row.scrollLeft;
       row.classList.add('is-dragging');
@@ -36,11 +37,11 @@ export function initScrollRow() {
     row.addEventListener(
       'click',
       (event) => {
-        if (moved) {
-          event.preventDefault();
-          event.stopPropagation();
-          moved = false;
-        }
+        // 键盘和辅助技术触发的点击没有对应的 pointerdown。
+        if (!moved || event.detail === 0) return;
+        moved = false;
+        event.preventDefault();
+        event.stopPropagation();
       },
       true,
     );

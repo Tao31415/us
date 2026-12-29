@@ -26,7 +26,7 @@ export function initAlbumHero() {
     0,
     slides.findIndex((s) => s.classList.contains('is-active')),
   );
-  let paused = false;
+  let hovered = false;
 
   function updateText() {
     if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
@@ -47,7 +47,7 @@ export function initAlbumHero() {
   }
 
   function tick() {
-    if (paused || document.hidden || isViewingPhoto()) return;
+    if (hovered || root.matches(':focus-within') || document.hidden || isViewingPhoto()) return;
     // 浏览下方网格时保持当前封面，不在屏幕外继续下载整本相册的大图。
     if (root.getBoundingClientRect().bottom > 0) show(current + 1);
   }
@@ -58,10 +58,8 @@ export function initAlbumHero() {
     if (slides.length > 1 && !reduced.matches) timer = setInterval(tick, interval);
   }
 
-  const onPointerEnter = () => (paused = true);
-  const onPointerLeave = () => (paused = false);
-  const onFocusIn = () => (paused = true);
-  const onFocusOut = () => (paused = false);
+  const onPointerEnter = () => (hovered = true);
+  const onPointerLeave = () => (hovered = false);
   const onVisibility = () => !document.hidden && restart();
   const onClick = () => {
     openLightboxAt('#album-gallery', current, slides[current].querySelector('.detail__hero-img'));
@@ -69,8 +67,6 @@ export function initAlbumHero() {
 
   root.addEventListener('pointerenter', onPointerEnter);
   root.addEventListener('pointerleave', onPointerLeave);
-  root.addEventListener('focusin', onFocusIn);
-  root.addEventListener('focusout', onFocusOut);
   openButton?.addEventListener('click', onClick);
   reduced.addEventListener?.('change', restart);
   document.addEventListener('visibilitychange', onVisibility);
@@ -81,8 +77,6 @@ export function initAlbumHero() {
     clearInterval(timer);
     root.removeEventListener('pointerenter', onPointerEnter);
     root.removeEventListener('pointerleave', onPointerLeave);
-    root.removeEventListener('focusin', onFocusIn);
-    root.removeEventListener('focusout', onFocusOut);
     openButton?.removeEventListener('click', onClick);
     reduced.removeEventListener?.('change', restart);
     document.removeEventListener('visibilitychange', onVisibility);

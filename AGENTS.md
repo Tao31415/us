@@ -12,6 +12,8 @@
 | `make dev`             | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
 | `make check-hero`      | 快速照片检查：hero 照片必须全部为横图（宽 > 高）                           |
 | `make media`           | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
+| `make videos`          | 生成独立视频清单与多尺寸 WebP，`REFRESH=1` 可刷新自动获取的封面            |
+| `make check-videos`    | 离线校验视频配置、链接、清单与图片                                         |
 | `make audio`           | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
 | `make deploy`          | 仅照片变更的快速部署（check-hero → commit → push）                         |
 | `bun run build`        | 构建到 `dist/`（CI 使用，不需要 MEDIA_DIR）                                |
@@ -38,17 +40,17 @@
 
 **原图与音频源都不在仓库里**，仓库只提交处理后的产物：
 
-| 素材                   | 仓库外源目录（Makefile 默认值）                  | 仓库内产物（提交）                                   |
-| ---------------------- | ------------------------------------------------ | ---------------------------------------------------- |
-| hero / 相册原图        | `MEDIA_DIR`，默认 `/Users/mac/Pictures/us/media` | `public/media/**`、`src/data/media-manifest.json`    |
-| 音乐源（mp3/flac/ogg） | `AUDIO_DIR`，默认 `/Users/mac/Pictures/us/audio` | `public/audio/*.m4a`、`src/data/audio-manifest.json` |
-| B 站视频封面           | 仓库内 `src/media/covers/`（脚本拉取，归仓库管） | 同左 + `public/media/covers/**`                      |
+| 素材                   | 仓库外源目录（Makefile 默认值）                  | 仓库内产物（提交）                                             |
+| ---------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
+| hero / 相册原图        | `MEDIA_DIR`，默认 `/Users/mac/Pictures/us/media` | `public/media/**`、`src/data/media-manifest.json`              |
+| 音乐源（mp3/flac/ogg） | `AUDIO_DIR`，默认 `/Users/mac/Pictures/us/audio` | `public/audio/*.m4a`、`src/data/audio-manifest.json`           |
+| 视频封面               | 仓库内 `src/media/covers/`（手选图或 B 站缓存）  | 同左、`public/media/covers/**`、`src/data/video-manifest.json` |
 
 - 换机器或源目录变了：`make media MEDIA_DIR=/path/to/media`、`make audio AUDIO_DIR=/path/to/music`
 - **不要**把原始照片/音频复制回仓库；仓库里的原图目录 `src/media/hero|photos` 已移除
-- 没有设置 `MEDIA_DIR` 时（如 CI），`optimize-images.ts` 只处理封面并跳过 hero/相册，
+- 没有设置 `MEDIA_DIR` 时（如 CI），`optimize-images.ts` 跳过 hero/相册处理，
   不改写 `media-manifest.json` / `site.json` / `albums.json`；`check-hero.ts` 也跳过，
-  构建直接使用已入库的照片。`bun run build` 仍会运行 `prepare:media` 处理视频封面，脚本依赖 sharp。
+  构建直接使用已入库的照片。`prepare:media` 先离线校验视频，开发预览和 CI 均不拉取封面。
 
 ## 必须遵守的规则
 
@@ -77,7 +79,7 @@ hero 是 `100vw` 全屏背景（`object-fit: cover`），竖图/方图会被严�
 - `src/data/site.json`（hero 轮播与文案）
 - `src/data/albums.json`（相册数据）
 - `src/data/media-manifest.json` / `src/data/audio-manifest.json`
-- `src/media/covers/**`（B 站封面，脚本拉取）
+- `src/media/covers/**`（视频封面，手选或脚本拉取）
 
 若工作区里还有其它文件（`src/components/**`、`src/styles/**`、`scripts/**`、配置等）的改动，
 脚本会列出这些文件并中止，**不会自动提交它们**；请先单独正常提交代码改动，再执行 `make deploy`。
@@ -140,6 +142,13 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
 - `src/scripts/photo-preview.js` 在重排后加载当前图，仅在自动播放时低优先级预取下一张。网格按距离视口 400px 的范围准备预览，清晰图解码后淡入，失败保留占位。详情页不应内联日历，首页首次打开日历时才解析日期索引。
 - 修改相关行为时，优先在 `tests/browser.e2e.ts` 验证真实点击、键盘和往返行为。封面同步、媒体同步、构建产物分别由 `tests/album-cover-sync.test.js`、`tests/images.test.ts`、`tests/assets.test.ts` 覆盖。复现条件见 [布局问题及验证记录](docs/layout-issues.md)。
 
+### 7. 影像外链与本地封面
+
+- 维护 `src/data/site.json` 的 `videos` 后运行 `make videos` 和 `make check-videos`。视频清单单独生成，变更走正常提交流程，不能扩大照片快速部署的允许范围。
+- `src/lib/videos.ts` 统一解析 B 站与抖音链接。短链只在本地导入时展开。`scripts/prepare-videos.ts` 优先手选图，抖音使用本地封面。不要在构建、预览或自动化测试里请求真实平台。
+- 空列表隐藏入口和影像区。沿用原始比例，按方向分组，手机横滑。按 [影像记录](docs/video-improvements.md) 验证 `tests/videos.test.ts`、`tests/assets.test.ts` 和 `tests/browser.e2e.ts`。浏览器用例在 `.astro/` 临时目录里构建合成站点，不改正式配置。
+- 每条影像卡片的分享地址使用 `#video-...` 稳定锚点。剪贴板不可用时保留可选中的输入框。清晰封面失败时保留占位并只重试当前图片，不请求真实平台。
+
 ## 目录与产物
 
 - `src/pages/`、`src/components/`、`src/layouts/`：页面、组件（`Hero.astro` 轮播、`MusicPlayer.astro`）、布局。
@@ -155,8 +164,7 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
   thumb / large / lqip 占位图；支持 HEIC/HEIF（sharp 无 HEVC 解码器，先经 macOS `sips`
   或 `ffmpeg` 转 JPEG 再处理）；从 EXIF 读取 hero 与照片拍摄日期写入 manifest；每次全量重建
   `media-manifest.json`，并按实际源目录同步 `src/data/site.json` 的 `hero.slides` 和
-  `src/data/albums.json`（保留手填字段，增删图片/相册）；`scripts/fetch-bili-covers.ts`：
-  拉取 B 站视频封面（存 `src/media/covers/`）。
+  `src/data/albums.json`（保留手填字段，增删图片/相册）。
 - 日历弹窗（`src/components/CalendarDialog.astro` + `src/scripts/calendar-dialog.js`）
   按每张照片的 EXIF 拍摄日期分组，直接显示当天的所有照片。
 - `.github/workflows/deploy.yml` 的检查与部署条件见上方“技术栈与验证”。

@@ -8,7 +8,9 @@
   "scripts": {
     "check:hero": "bun scripts/check-hero.ts",
     "build:font": "bun scripts/build-hero-font.ts",
-    "prepare:media": "bun scripts/fetch-bili-covers.ts && bun scripts/optimize-images.ts",
+    "prepare:videos": "bun scripts/prepare-videos.ts",
+    "check:videos": "bun scripts/check-videos.ts",
+    "prepare:media": "bun run check:videos && bun scripts/optimize-images.ts",
     "dev": "bun run prepare:media && astro dev",
     "build": "bun run prepare:media && astro build",
     "check": "astro check",

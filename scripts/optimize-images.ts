@@ -31,12 +31,6 @@ interface HeroEntry {
   date?: string;
 }
 
-interface CoverEntry {
-  src: string;
-  width: number;
-  height: number;
-}
-
 interface PhotoEntry {
   thumb: string;
   large: string;
@@ -52,7 +46,6 @@ interface PhotoEntry {
 
 interface Manifest {
   hero: Record<string, HeroEntry>;
-  covers: Record<string, CoverEntry>;
   photos: Record<string, Record<string, PhotoEntry>>;
 }
 
@@ -60,8 +53,6 @@ const root = process.cwd();
 // hero / 相册原图源目录：仓库外（MEDIA_DIR，不进 git）。缺失时视为「CI 场景」，
 // 直接沿用已入库的 public/media 产物与清单。
 const userMediaRoot = process.env.MEDIA_DIR ? path.resolve(process.env.MEDIA_DIR) : null;
-// B 站封面由 fetch-bili-covers 拉取并入库，固定从仓库内读取
-const repoCovers = path.join(root, 'src/media/covers');
 const outRoot = path.join(root, 'public/media');
 const manifestPath = path.join(root, 'src/data/media-manifest.json');
 const albumsPath = path.join(root, 'src/data/albums.json');
@@ -69,7 +60,7 @@ const sitePath = path.join(root, 'src/data/site.json');
 const HEIC_EXTS = new Set(['.heic', '.heif']);
 const EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.tif', '.tiff', ...HEIC_EXTS]);
 
-const manifest: Manifest = { hero: {}, covers: {}, photos: {} };
+const manifest: Manifest = { hero: {}, photos: {} };
 const generated = new Set<string>();
 
 function isImage(name: string): boolean {
@@ -414,37 +405,7 @@ async function walk(dir: string): Promise<string[]> {
   return files;
 }
 
-/** 封面：仓库内 src/media/covers → WebP（两条路径共用） */
-async function processCovers(): Promise<void> {
-  const coverDir = 'src/media/covers';
-  const names = await listImages(repoCovers);
-  const startedAt = progressStart('media', coverDir, names.length);
-  let done = 0;
-  await runPool(names, async (name) => {
-    const src = path.join(repoCovers, name);
-    const bytes = await readFile(src);
-    const hashPrefix = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
-    const bvid = path.parse(name).name;
-    const fileName = `${bvid}-${hashPrefix}.webp`;
-    const out = path.join(outRoot, 'covers', fileName);
-    const meta = await ensureOutput(out, inputLoader(src, bytes), (input) =>
-      sharp(input, { failOn: 'none' })
-        .rotate()
-        .resize(640, 360, { fit: 'cover', position: 'attention' })
-        .webp({ quality: 80 }),
-    );
-    manifest.covers[bvid] = {
-      src: `media/covers/${fileName}`,
-      width: meta.width,
-      height: meta.height,
-    };
-    progressItem('media', coverDir, name, ++done, names.length);
-  });
-  progressDone('media', coverDir, names.length, '张', startedAt, outputBytes.get('covers'));
-}
-
-// 无源目录（CI / 换机器 / MEDIA_DIR 路径不存在）：hero 与相册产物已入库，跳过生成，
-// 仅处理仓库内的 B 站封面后退出（不清产物、不覆盖清单/site.json/albums.json）
+// 无照片源时不改写清单、站点和相册配置。
 timer.step('扫描 MEDIA_DIR');
 let mediaRootExists = false;
 if (userMediaRoot) {
@@ -457,11 +418,9 @@ if (userMediaRoot) {
 if (!userMediaRoot || !mediaRootExists) {
   console.log(
     userMediaRoot
-      ? `[media] MEDIA_DIR 不存在（${userMediaRoot}），hero/相册产物已入库，仅处理封面`
-      : '[media] 未设置 MEDIA_DIR，hero/相册产物已入库，仅处理封面',
+      ? `[media] MEDIA_DIR 不存在（${userMediaRoot}），hero/相册产物已入库，跳过照片处理`
+      : '[media] 未设置 MEDIA_DIR，hero/相册产物已入库，跳过照片处理',
   );
-  timer.step('封面处理');
-  await processCovers();
   timer.finish('media');
   process.exit(0);
 }
@@ -593,10 +552,6 @@ if (heroNames.length > 0 && heroCandidates.length === 0) {
   process.exit(1);
 }
 
-// Bilibili covers -> 640x360 16:9 WebP q80, content-hash named
-timer.step('封面处理');
-await processCovers();
-
 // Album photos -> 600px thumb + 1800px large + 24px blurred placeholder, content-hash named
 const photosDir = path.join(mediaRoot, 'photos');
 let albumSlugs: string[] = [];
@@ -666,11 +621,10 @@ for (const slug of albumSlugs) {
 
 timer.step('清理陈旧产物');
 // 有源目录：清掉 hero/photos 中不在本次生成集合里的陈旧产物
-// （covers 由仓库内文件生成，始终保留）
 let staleCount = 0;
 for (const full of await walk(outRoot)) {
   const rel = path.relative(outRoot, full);
-  if (rel.startsWith('covers')) continue;
+  if (!rel.startsWith(`hero${path.sep}`) && !rel.startsWith(`photos${path.sep}`)) continue;
   if (!generated.has(rel)) {
     await rm(full, { force: true });
     staleCount++;
@@ -683,7 +637,6 @@ const byKey = <T>(obj: Record<string, T>): Record<string, T> =>
   Object.fromEntries(Object.entries(obj).sort(([a], [b]) => a.localeCompare(b)));
 const sortedManifest: Manifest = {
   hero: byKey(manifest.hero),
-  covers: byKey(manifest.covers),
   photos: byKey(
     Object.fromEntries(
       Object.entries(manifest.photos).map(([slug, photos]) => [slug, byKey(photos)]),
@@ -696,7 +649,7 @@ await syncHeroSlides(heroCandidates, heroSkipped);
 timer.step('同步 albums.json');
 await syncAlbums();
 console.log(
-  `[media] hero=${Object.keys(manifest.hero).length} covers=${Object.keys(manifest.covers).length} albums=${albumSlugs.length} (source: ${mediaRoot})`,
+  `[media] hero=${Object.keys(manifest.hero).length} albums=${albumSlugs.length} (source: ${mediaRoot})`,
 );
 const totalBytes = [...outputBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
 const sizeParts = [...outputBytes.entries()]

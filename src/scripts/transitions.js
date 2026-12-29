@@ -3,8 +3,16 @@ import { waitForLightbox } from './lightbox.js';
 const SCROLL_KEY = 'us:home-scroll';
 let homeScroll;
 
-function saveHomeScroll(row) {
-  homeScroll = { top: window.scrollY, left: row.scrollLeft };
+function saveHomeScroll(row, source) {
+  const video = source?.closest('.video-card');
+  homeScroll = {
+    top: window.scrollY,
+    left: row.scrollLeft,
+    video: video?.id,
+    videoLeft: video?.closest('.video-grid')?.scrollLeft,
+  };
+  // 同一锚点可能多次入栈，每次离开首页时的位置只属于当前历史记录。
+  history.replaceState({ ...history.state, [SCROLL_KEY]: homeScroll }, '');
   try {
     sessionStorage.setItem(SCROLL_KEY, JSON.stringify(homeScroll));
   } catch {
@@ -24,11 +32,18 @@ function readHomeScroll() {
   return homeScroll;
 }
 
-function restoreHomeScroll(row) {
-  if (!readHomeScroll()) return;
+function restoreHomeScroll(row, saved) {
+  if (!saved) return;
   row.dataset.returning = '';
-  window.scrollTo({ top: homeScroll.top, behavior: 'instant' });
-  row.scrollTo({ left: homeScroll.left, behavior: 'instant' });
+  window.scrollTo({ top: saved.top, behavior: 'instant' });
+  row.scrollTo({ left: saved.left, behavior: 'instant' });
+  if (saved.video) {
+    const card = document.getElementById(saved.video);
+    const grid = card?.closest('.video-grid');
+    if (grid) grid.scrollTo({ left: saved.videoLeft, behavior: 'instant' });
+    card?.querySelector('.video-album')?.focus({ preventScroll: true });
+    return;
+  }
   // 经「下一个相册」抵达的相册可能原先不在可视区域内。
   const card = row.querySelector('[data-shared-cover]');
   if (!card) return;
@@ -41,6 +56,9 @@ function restoreHomeScroll(row) {
 
 function prepareAlbumTransition(event) {
   const entering = document.querySelector('#album-grid');
+  const entry = event.navigationType === 'traverse' ? history.state?.[SCROLL_KEY] : null;
+  const saved = entry ?? (entering ? homeScroll : readHomeScroll());
+  if (saved?.video || (!entry && event.to.hash.startsWith('#video-'))) return;
   const home = entering ? document : event.newDocument;
   const detail = entering ? event.newDocument : document;
   const gallery = detail.querySelector('#album-gallery');
@@ -56,7 +74,7 @@ function prepareAlbumTransition(event) {
   const rect = source.getBoundingClientRect();
   // 从网格深处返回时没有可见的首图，使用页面淡入淡出。
   if (rect.bottom <= 0 || rect.top >= window.innerHeight || window.pswp) return;
-  if (!entering && !readHomeScroll()) return;
+  if (!entering && !saved) return;
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   event.direction = entering ? 'album-in' : 'album-out';
 }
@@ -67,7 +85,8 @@ export function initTransitions() {
 
   document.addEventListener('astro:before-preparation', (event) => {
     const row = document.querySelector('#album-grid');
-    if (row) saveHomeScroll(row);
+    // 前进或后退时 history.state 已经属于目的页，不能用离开页的位置覆盖。
+    if (row && event.navigationType !== 'traverse') saveHomeScroll(row, event.sourceElement);
     if (event.sourceElement?.closest('[data-transition="next"]')) event.direction = 'next';
 
     const load = event.loader;
@@ -84,6 +103,15 @@ export function initTransitions() {
   document.addEventListener('astro:after-swap', () => {
     const row = document.querySelector('#album-grid');
     if (!row) return;
-    restoreHomeScroll(row);
+    const saved = history.state?.[SCROLL_KEY];
+    if (saved) return restoreHomeScroll(row, saved);
+    const target =
+      location.hash.startsWith('#video-') && document.getElementById(location.hash.slice(1));
+    if (target) {
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      target.querySelector('.video-watch')?.focus({ preventScroll: true });
+      return;
+    }
+    restoreHomeScroll(row, readHomeScroll());
   });
 }

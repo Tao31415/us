@@ -8,12 +8,14 @@ PHOTO_MSG ?= photos: update photos $(shell date +%Y-%m-%d)
 MEDIA_DIR ?= /Users/mac/Pictures/us/media
 AUDIO_DIR ?= /Users/mac/Pictures/us/audio
 
-.PHONY: help dev check-hero media deploy audio
+.PHONY: help dev check-hero media deploy audio videos check-videos
 
 help:
 	@echo "make dev          启动本地 dev 预览（预处理并同步数据 + astro dev）"
 	@echo "make check-hero   快速照片检查：hero 照片必须全部为横图（宽 > 高）"
 	@echo "make media        快速照片预处理（MEDIA_DIR 原图 → public/media WebP，入库）"
+	@echo "make videos       更新视频封面和清单（REFRESH=1 刷新自动封面）"
+	@echo "make check-videos 离线校验视频链接、封面和清单"
 	@echo "make audio        快速音频处理：统一转 AAC 64k m4a → public/audio（需 ffmpeg）"
 	@echo "make deploy       仅照片变更的快速部署（check-hero → commit → push）"
 	@echo ""
@@ -40,6 +42,12 @@ AUDIO_EXTRA ?=
 
 audio:
 	AUDIO_DIR="$(AUDIO_DIR)" bun scripts/optimize-audio.ts $(AUDIO_EXTRA)
+
+videos:
+	bun run prepare:videos $(if $(filter 1,$(REFRESH)),--refresh)
+
+check-videos:
+	bun run check:videos
 
 deploy: check-hero
 	sh scripts/deploy-photos.sh "$(PHOTO_MSG)"

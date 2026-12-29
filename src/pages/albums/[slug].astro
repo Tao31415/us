@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import GalleryMode from '../../components/GalleryMode.astro';
+import VideoGrid from '../../components/VideoGrid.astro';
 import { albums } from '../../lib/albums';
 import { photoMedia } from '../../lib/media';
 import site from '../../data/site.json';
@@ -106,6 +107,8 @@ const srcsetOf = (photo: (typeof photos)[number]) =>
         <figcaption class="detail__caption" data-hero-caption>{photos[initialIndex]?.caption ?? ''}</figcaption>
       </section>
     )}
+
+    <VideoGrid albumSlug={album.slug} />
 
     {/* 保留每张照片的看图入口，随机排序完成后再确定网格要排除的初始封面。 */}
     {photos.length > 2 && <GalleryMode target="album-photos" />}

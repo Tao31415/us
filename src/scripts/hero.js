@@ -41,7 +41,7 @@ export function initHero() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pad = (n) => String(n).padStart(2, '0');
   let index = 0;
-  let paused = false;
+  let hovered = false;
 
   function show(i, isLoop = false, silent = false) {
     index = (i + slides.length) % slides.length;
@@ -71,7 +71,13 @@ export function initHero() {
   }
 
   function tick() {
-    if (paused || document.hidden || isViewingPhoto() || document.querySelector('dialog[open]'))
+    if (
+      hovered ||
+      hero.matches(':focus-within') ||
+      document.hidden ||
+      isViewingPhoto() ||
+      document.querySelector('dialog[open]')
+    )
       return;
     if (hero.getBoundingClientRect().bottom > 0) show(index + 1, index + 1 >= slides.length);
   }
@@ -100,10 +106,8 @@ export function initHero() {
     });
   }
 
-  hero.addEventListener('pointerenter', () => (paused = true));
-  hero.addEventListener('pointerleave', () => (paused = false));
-  hero.addEventListener('focusin', () => (paused = true));
-  hero.addEventListener('focusout', () => (paused = false));
+  hero.addEventListener('pointerenter', () => (hovered = true));
+  hero.addEventListener('pointerleave', () => (hovered = false));
   document.addEventListener('visibilitychange', onVisibility);
 
   const onKey = (event) => {
