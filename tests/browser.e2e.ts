@@ -312,3 +312,211 @@ test('标签筛选只显示匹配的卡片，选择全部恢复列表', async ()
   await controls.first().click();
   expect(await cards.allTextContents()).toEqual(['A', 'B']);
 });
+
+type ViewerWindow = Window & { pswp?: import('photoswipe').default };
+
+async function waitForViewer() {
+  await page.waitForFunction(() => (window as ViewerWindow).pswp?.opener.isOpen);
+}
+
+async function waitForTransition() {
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-astro-transition'));
+}
+
+test.skipIf(albums.length < 2)(
+  '手机横滑进入相册，封面独立缩放，返回快照已恢复两个滚动位置',
+  async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await home();
+    const last = page.locator('.album-card').last();
+    await last.evaluate((el) =>
+      el.scrollIntoView({ block: 'center', inline: 'end', behavior: 'instant' }),
+    );
+    const start = await page.evaluate(() => {
+      // 在浏览器创建转场伪元素时取样，不能只验证动画结束后的 DOM。
+      document.addEventListener('astro:before-swap', (event) => {
+        const { viewTransition } = event as Event & { viewTransition: ViewTransition };
+        viewTransition.ready.then(() => {
+          const gallery = document.querySelector('#album-gallery');
+          const row = document.querySelector('#album-grid');
+          const animations = document
+            .getAnimations()
+            .map((a) => (a.effect as KeyframeEffect).pseudoElement);
+          const target = document.querySelector(
+            '.detail__hero-media, [data-shared-cover] .album-card-cover',
+          );
+          const state = {
+            shared: target && getComputedStyle(target).viewTransitionName,
+            zoom: animations.includes('::view-transition-group(album-cover)'),
+            namedSlides: [...document.querySelectorAll('.detail__hero-slide')].filter(
+              (s) => getComputedStyle(s).viewTransitionName !== 'none',
+            ).length,
+            top: scrollY,
+            left: row?.scrollLeft,
+          };
+          document.body.dataset[gallery ? 'arrival' : 'returning'] = JSON.stringify(state);
+        });
+      });
+      return { top: scrollY, left: document.querySelector('#album-grid')?.scrollLeft };
+    });
+    expect(start.left).toBeGreaterThan(0);
+    const original = await last.getAttribute('href');
+    await last.click();
+    await page.locator('body[data-arrival]').waitFor();
+    const arrival = await page.evaluate(() => JSON.parse(document.body.dataset.arrival || '{}'));
+    expect(arrival).toMatchObject({ shared: 'album-cover', zoom: true, namedSlides: 0 });
+    await waitForTransition();
+    const active = page.locator('.detail__hero-slide.is-active');
+    expect(await active.getAttribute('data-photo')).toBe(
+      new URL(original || '', page.url()).searchParams.get('photo'),
+    );
+    expect(await active.locator('.detail__hero-img').getAttribute('fetchpriority')).toBe('high');
+    await page.locator('.detail__nav a').first().click();
+    await page.locator('body[data-returning]').waitFor();
+    const returning = await page.evaluate(() =>
+      JSON.parse(document.body.dataset.returning || '{}'),
+    );
+    expect(returning).toMatchObject({ ...start, shared: 'album-cover', zoom: true });
+    await waitForTransition();
+    expect(await last.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    expect(await last.getAttribute('href')).toBe(original);
+  },
+);
+
+for (const portrait of [false, true]) {
+  const album = albums.find((a) =>
+    a.photos.some((p) => (photoMedia(a.slug, p.file)?.aspect ?? 1) < 0.9 === portrait),
+  );
+  const photo = album?.photos.find(
+    (p) => (photoMedia(album.slug, p.file)?.aspect ?? 1) < 0.9 === portrait,
+  );
+  test.skipIf(!album || !photo)(
+    `首屏${portrait ? '竖图' : '横图'}使用可见图片的完整边界打开和关闭`,
+    async () => {
+      if (!album || !photo) throw new Error('缺少测试图片');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.goto(`/us/albums/${album.slug}/?photo=${encodeURIComponent(photo.file)}`);
+      const hero = page.locator('.detail__hero');
+      const image = hero.locator('.is-active .detail__hero-img');
+      await image.evaluate((img: HTMLImageElement) => img.decode());
+      await hero.click();
+      await waitForViewer();
+      const bounds = await image.evaluate((img: HTMLImageElement) => {
+        const viewer = (window as ViewerWindow).pswp;
+        if (!viewer) throw new Error('看图未打开');
+        const rect = img.getBoundingClientRect();
+        const scale = (getComputedStyle(img).objectFit === 'cover' ? Math.max : Math.min)(
+          rect.width / img.naturalWidth,
+          rect.height / img.naturalHeight,
+        );
+        const w = img.naturalWidth * scale;
+        const h = img.naturalHeight * scale;
+        viewer.on('closingAnimationStart', () => {
+          document.body.dataset.closedBounds = JSON.stringify(viewer.getThumbBounds() ?? null);
+        });
+        return {
+          actual: viewer.getThumbBounds(),
+          expected: { x: rect.left + (rect.width - w) / 2, y: rect.top + (rect.height - h) / 2, w },
+          paused: getComputedStyle(img).animationPlayState,
+        };
+      });
+      expect(bounds.actual).toBeDefined();
+      for (const key of ['x', 'y', 'w'] as const)
+        expect(bounds.actual?.[key]).toBeCloseTo(bounds.expected[key], 1);
+      if (!portrait) expect(bounds.paused).toBe('paused');
+      await page.keyboard.press('Escape');
+      await page.locator('.pswp').waitFor({ state: 'detached' });
+      expect(
+        await page.evaluate(() => JSON.parse(document.body.dataset.closedBounds || 'null')),
+      ).toEqual(bounds.actual);
+    },
+  );
+}
+
+test.skipIf(!multiPhotoAlbum)('看图时停止轮播，切换照片后没有原位缩略图则淡出', async () => {
+  if (!multiPhotoAlbum) throw new Error('缺少多图相册');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  await page.goto(`/us/albums/${multiPhotoAlbum.slug}/`);
+  const initial = page.locator('.detail__hero-slide.is-active');
+  const photo = await initial.getAttribute('data-photo');
+  await page.locator('.detail__hero').click();
+  await waitForViewer();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => {
+    const pswp = (window as ViewerWindow).pswp;
+    return (
+      pswp &&
+      !pswp.mainScroll.isShifted() &&
+      pswp.currSlide?.data.element?.dataset.photo !==
+        document.querySelector<HTMLElement>('.detail__hero-slide.is-active')?.dataset.photo
+    );
+  });
+  expect(
+    await page.evaluate(() => (window as ViewerWindow).pswp?.getThumbBounds()),
+  ).toBeUndefined();
+  const interval = Number(await page.locator('.detail__hero').getAttribute('data-interval'));
+  await page.clock.fastForward(interval);
+  expect(await initial.getAttribute('data-photo')).toBe(photo);
+  await page.locator('.pswp__button--back').click();
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  // 关闭按钮下方仍是首图，先移开指针，避免触发原有的悬停暂停。
+  await page.locator('.detail__nav a').first().hover();
+  await page.clock.fastForward(interval);
+  expect(await initial.getAttribute('data-photo')).not.toBe(photo);
+});
+
+for (const early of [true, false]) {
+  test(`看图${early ? '开场时' : '打开后'}浏览器后退，再次进入能从首图和网格看图`, async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await home();
+    const first = page.locator('.album-card').first();
+    const enter = async () => {
+      await first.click();
+      await page.locator('#album-gallery').waitFor();
+      await waitForTransition();
+      await page.locator('.detail__hero').click();
+    };
+    await enter();
+    if (early) await page.waitForFunction(() => (window as ViewerWindow).pswp?.opener.isOpening);
+    else await waitForViewer();
+    await page.goBack();
+    await page.locator('.hero.is-enhanced').waitFor();
+    await waitForTransition();
+    expect(await page.evaluate(() => !!(window as ViewerWindow).pswp)).toBe(false);
+    await enter();
+    await waitForViewer();
+    await page.keyboard.press('Escape');
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    const thumb = page.locator('.detail__item a').first();
+    if (!(await thumb.count())) return;
+    const src = await thumb.getAttribute('href');
+    await thumb.click();
+    await waitForViewer();
+    await checkLightbox(src);
+    const origin = await page.evaluate(() => (window as ViewerWindow).pswp?.getThumbBounds());
+    expect(origin?.y).toBeLessThan(page.viewportSize()?.height ?? 0);
+    expect(origin?.w).toBeGreaterThan(0);
+  });
+}
+
+test('减少动效模式禁止首页、首图和看图工具栏的持续动画', async () => {
+  const motion = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter((a) => a instanceof CSSAnimation)
+        .map((a) => (a as CSSAnimation).animationName),
+    );
+  await home();
+  expect(await motion()).toEqual([]);
+  await page.locator('.album-card').first().click();
+  await page.locator('#album-gallery').waitFor();
+  await waitForTransition();
+  expect(await motion()).toEqual([]);
+  await page.locator('.detail__hero').click();
+  await waitForViewer();
+  expect(await motion()).toEqual([]);
+});

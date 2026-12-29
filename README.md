@@ -41,6 +41,7 @@ bun run test:all                              # 快速回归 → 构建 → 产�
 - 完整验证需要 `ffmpeg` 和 `ffprobe`。本机缺少工具时，Bun 会标记并跳过依赖它们的测试。CI 会先准备好这两个工具。
 - `bun run test:all` 在构建时清空子进程的 `MEDIA_DIR`，直接使用已入库的照片。已有最新 `dist/` 时，可单独运行 `bun run test:dist` 检查页面及媒体，或运行 `bun run test:e2e` 测试桌面和手机尺寸下的相册、看图、日历及音频交互。
 - 浏览器测试在本机随机端口提供 `/us/`。若 Chromium 缺少 AAC 解码支持，可用已安装的 Google Chrome 运行 `TEST_CHROME=1 bun run test:e2e`。CI 使用 Chrome。
+- 相册动效测试会主动开启正常动画，检查封面和详情页共享的图片容器、返回时的横纵滚动位置、首图和网格的缩放起点、看图时的轮播暂停以及浏览器后退后的再次看图。减少动效模式另有独立用例。
 - `bun test --coverage` 只统计当前进程加载的模块，预处理子进程和浏览器中的代码不会计入该百分比。
 
 ## 原始素材在仓库外

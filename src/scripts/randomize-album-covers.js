@@ -18,7 +18,7 @@ export function randomizeAlbumCovers() {
     if (!pick) continue;
     const img = card.querySelector('.album-card-cover img');
     if (!img) continue;
-    img.src = pick.src;
+    if (img.getAttribute('src') !== pick.src) img.src = pick.src;
     if (pick.width) img.width = pick.width;
     if (pick.height) img.height = pick.height;
     if (pick.placeholder) img.style.backgroundImage = `url("${pick.placeholder}")`;

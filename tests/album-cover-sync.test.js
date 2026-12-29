@@ -300,7 +300,10 @@ describe('详情页封面与顺序', () => {
     ).toEqual(order);
     const active = dom.slides.find((s) => s.classList.contains('is-active'));
     expect(active?.dataset.photo).toBe('p3.jpg');
-    expect(active?.getAttribute('transition:name')).toBe('album-detail-a');
+    const image = active.querySelector('img[data-large-src]');
+    expect(image.src).toBe(active.dataset.large);
+    expect(image.fetchPriority).toBe('high');
+    expect(image.loading).toBe('eager');
     expect(dom.caption.textContent).toBe('caption-p3.jpg');
   });
 

@@ -66,10 +66,10 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
               ]}
               data-photo={photo.file}
               data-aspect={photo.aspect ?? 1}
+              data-thumb={photo.thumb ? `${base}${photo.thumb}` : undefined}
               data-large={`${base}${photo.large}`}
               data-caption={photo.caption ?? ''}
               aria-hidden={i === initialIndex ? 'false' : 'true'}
-              transition:name={i === initialIndex ? `album-${album.slug}` : undefined}
             >
               {(photo.aspect ?? 1) < 0.9 && (
                 <img

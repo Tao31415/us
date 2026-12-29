@@ -136,7 +136,7 @@ ul {
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 1.4s ease;
+  transition: opacity 1s ease;
 }
 .hero-slide.is-active {
   opacity: 1;
@@ -449,6 +449,9 @@ html.font-pending .detail__title {
 .album-card[hidden] {
   display: none;
 }
+.album-grid[data-returning] .album-card {
+  animation: none;
+}
 .album-card-cover {
   position: relative;
   aspect-ratio: 16 / 10;
@@ -464,8 +467,10 @@ html.font-pending .detail__title {
   background-position: center;
   transition: transform 0.8s var(--ease-out);
 }
-.album-card:hover .album-card-cover img {
-  transform: scale(1.04);
+@media (hover: hover) and (pointer: fine) {
+  .album-card:hover .album-card-cover img {
+    transform: scale(1.04);
+  }
 }
 .album-card-body {
   display: grid;
@@ -874,7 +879,7 @@ html.font-pending .detail__title {
   inset: 0;
   overflow: hidden;
 }
-.detail__hero::after {
+.detail__hero-media::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -893,7 +898,7 @@ html.font-pending .detail__title {
   inset: 0;
   overflow: hidden;
   opacity: 0;
-  transition: opacity 1.4s ease;
+  transition: opacity 1s ease;
 }
 .detail__hero-slide.is-active {
   opacity: 1;
@@ -914,10 +919,16 @@ html.font-pending .detail__title {
   position: relative;
   z-index: 1;
   object-fit: contain;
+  background-size: contain;
+  background-repeat: no-repeat;
   transform: none;
 }
 .detail__hero-slide--portrait.is-active .detail__hero-img {
   animation: none;
+}
+body:has(.pswp)
+  :is(.detail__hero-slide.is-active .detail__hero-img, .hero-slide.is-active .hero-img) {
+  animation-play-state: paused;
 }
 .detail__hero-backdrop {
   position: absolute;
@@ -997,8 +1008,10 @@ html.font-pending .detail__title {
   background-position: center;
   transition: transform 0.7s var(--ease-out);
 }
-.detail__item a:hover img {
-  transform: scale(1.02);
+@media (hover: hover) and (pointer: fine) {
+  .detail__item a:hover img {
+    transform: scale(1.02);
+  }
 }
 .detail__caption {
   position: absolute;
@@ -1019,21 +1032,74 @@ html.font-pending .detail__title {
 }
 
 /* ------------------------------------------------------------------ transitions */
-::view-transition-group(*) {
-  animation-duration: 0.55s;
-  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+/* 仅当前封面和固定的媒体容器共享一个名称。轮播图随页面绘制，不单独生成快照。 */
+html[data-astro-transition="album-in"] {
+  --album-duration: 480ms;
 }
+html[data-astro-transition="album-out"] {
+  --album-duration: 400ms;
+}
+html[data-astro-transition^="album-"]
+  :is([data-shared-cover] .album-card-cover, .detail__hero-media) {
+  view-transition-name: album-cover;
+}
+html[data-astro-transition^="album-"] .detail__hero-text {
+  view-transition-name: album-heading;
+}
+html[data-astro-transition^="album-"] .detail__nav {
+  view-transition-name: album-nav;
+}
+html[data-astro-transition^="album-"] .detail__hero .detail__caption:not(:empty) {
+  view-transition-name: album-caption;
+}
+::view-transition-group(*),
 ::view-transition-old(*),
 ::view-transition-new(*) {
-  animation-duration: 0.55s;
+  animation-duration: var(--album-duration, 550ms);
   animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
-/* Zoom navigation: fade surrounding content while the shared album image morphs. */
+::view-transition-old(album-cover),
+::view-transition-new(album-cover) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+::view-transition-image-pair(album-cover) {
+  overflow: clip;
+  animation: album-corners var(--album-duration) cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+html[data-astro-transition="album-out"]::view-transition-image-pair(album-cover) {
+  animation-direction: reverse;
+}
+@keyframes album-corners {
+  from {
+    border-radius: var(--radius-card);
+  }
+  to {
+    border-radius: 0;
+  }
+}
+::view-transition-group(album-heading),
+::view-transition-group(album-caption),
+::view-transition-group(album-nav) {
+  z-index: 1;
+}
+::view-transition-new(album-heading),
+::view-transition-new(album-caption),
+::view-transition-new(album-nav) {
+  animation: fade-in 230ms ease 220ms both;
+}
+::view-transition-old(album-heading),
+::view-transition-old(album-caption),
+::view-transition-old(album-nav) {
+  animation: fade-out 140ms ease both;
+}
 html:not([data-astro-transition="next"])::view-transition-old(root) {
-  animation: fade-out 0.45s ease both;
+  animation: fade-out var(--album-duration, 450ms) ease both;
 }
 html:not([data-astro-transition="next"])::view-transition-new(root) {
-  animation: fade-in 0.5s ease 0.06s both;
+  animation: fade-in var(--album-duration, 500ms) ease both;
 }
 html[data-astro-transition="next"]::view-transition-old(root) {
   animation: slide-out-left 0.55s cubic-bezier(0.4, 0, 0.2, 1) both;
@@ -1511,17 +1577,19 @@ html[data-astro-transition="next"]::view-transition-new(root) {
   *,
   *::before,
   *::after {
-    animation: none;
-    transition-duration: 0.01ms;
+    /* biome-ignore lint/complexity/noImportantStyles: 系统减少动效设置优先于组件动画。 */
+    animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: 同时覆盖 PhotoSwipe 动态设置的内联过渡。 */
+    transition: none !important;
+  }
+  ::view-transition-group(*),
+  ::view-transition-image-pair(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    /* biome-ignore lint/complexity/noImportantStyles: 覆盖带导航方向和名称的转场规则。 */
+    animation: none !important;
   }
   .line > span {
     transform: none;
-  }
-  ::view-transition-group(*),
-  html[data-astro-transition="next"]::view-transition-old(root),
-  html[data-astro-transition="next"]::view-transition-new(root),
-  html:not([data-astro-transition="next"])::view-transition-old(root),
-  html:not([data-astro-transition="next"])::view-transition-new(root) {
-    animation-duration: 0.01ms;
   }
 }

@@ -1,4 +1,4 @@
-import { openLightboxAt } from './lightbox.js';
+import { isViewingPhoto, openLightboxAt } from './lightbox.js';
 import { setAlbumCover } from './seed-order.js';
 
 let timer = null;
@@ -17,7 +17,7 @@ export function initAlbumHero() {
   const slug = root.closest('#album-gallery')?.dataset.slug ?? '';
   const captionEl = root.querySelector('[data-hero-caption]');
   const interval = Number(root.dataset.interval) || 5000;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   if (slides.length === 0) return;
 
   let current = Math.max(
@@ -50,12 +50,12 @@ export function initAlbumHero() {
   }
 
   function tick() {
-    if (!paused && !document.hidden) show(current + 1);
+    if (!paused && !document.hidden && !isViewingPhoto()) show(current + 1);
   }
 
   function restart() {
     clearInterval(timer);
-    if (slides.length > 1 && !reduced) timer = setInterval(tick, interval);
+    if (slides.length > 1 && !reduced.matches) timer = setInterval(tick, interval);
   }
 
   const onPointerEnter = () => (paused = true);
@@ -65,7 +65,7 @@ export function initAlbumHero() {
   const onVisibility = () => !document.hidden && restart();
   const onClick = (event) => {
     if (event.target instanceof Element && event.target.closest('a, button')) return;
-    openLightboxAt('#album-gallery', current);
+    openLightboxAt('#album-gallery', current, slides[current].querySelector('.detail__hero-img'));
   };
 
   root.addEventListener('pointerenter', onPointerEnter);
@@ -73,6 +73,7 @@ export function initAlbumHero() {
   root.addEventListener('focusin', onFocusIn);
   root.addEventListener('focusout', onFocusOut);
   root.addEventListener('click', onClick);
+  reduced.addEventListener?.('change', restart);
   document.addEventListener('visibilitychange', onVisibility);
   if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
   preload(slides[current]);
@@ -86,6 +87,7 @@ export function initAlbumHero() {
     root.removeEventListener('focusin', onFocusIn);
     root.removeEventListener('focusout', onFocusOut);
     root.removeEventListener('click', onClick);
+    reduced.removeEventListener?.('change', restart);
     document.removeEventListener('visibilitychange', onVisibility);
   };
 }

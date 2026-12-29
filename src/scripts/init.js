@@ -12,7 +12,6 @@ import { initTransitions } from './transitions.js';
 
 function initAll() {
   initHeader();
-  randomizeAlbumCovers();
   shuffleAlbumGallery();
   initHero();
   initAlbumHero();
@@ -32,6 +31,7 @@ document.addEventListener('astro:before-swap', () => {
 });
 // 视图切换一换完 DOM 就绑定看图，避免动画期间抢先点击大图时 PhotoSwipe 尚未初始化
 document.addEventListener('astro:after-swap', () => {
+  randomizeAlbumCovers();
   shuffleAlbumGallery();
   initLightbox();
 });
@@ -46,9 +46,10 @@ document.addEventListener(
     const link = target?.closest('a[data-pswp]');
     if (!link) return;
     initLightbox();
-    if (!link.closest('[data-pswp-bound]')) event.preventDefault();
+    if (!link.closest('[data-pswp-bound]') || window.pswp) event.preventDefault();
   },
   true,
 );
 
+randomizeAlbumCovers();
 initAll();

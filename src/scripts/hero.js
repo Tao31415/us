@@ -1,3 +1,4 @@
+import { isViewingPhoto } from './lightbox.js';
 import { seededOrder } from './seed-order.js';
 
 let timer;
@@ -54,7 +55,7 @@ export function initHero() {
   const subtitles = JSON.parse(hero.dataset.subtitles ?? '[]');
   let subtitleIdx = -1;
   const interval = Number(hero.dataset.interval) || 5000;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pad = (n) => String(n).padStart(2, '0');
   let index = 0;
   let paused = false;
@@ -86,12 +87,13 @@ export function initHero() {
   }
 
   function tick() {
-    if (!paused && !document.hidden) show(index + 1, index + 1 >= slides.length);
+    if (!paused && !document.hidden && !isViewingPhoto())
+      show(index + 1, index + 1 >= slides.length);
   }
 
   function restart() {
     clearInterval(timer);
-    if (slides.length > 1 && !reduced) timer = setInterval(tick, interval);
+    if (slides.length > 1 && !reduced.matches) timer = setInterval(tick, interval);
   }
 
   function onVisibility() {
@@ -113,6 +115,7 @@ export function initHero() {
 
   const onKey = (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (isViewingPhoto() || document.querySelector('dialog[open]')) return;
     if (hero.getBoundingClientRect().bottom < 0) return;
     show(index + (event.key === 'ArrowRight' ? 1 : -1));
     restart();
@@ -121,21 +124,13 @@ export function initHero() {
   show(0, false, true);
   restart();
 
-  if (reduced) {
-    detach = () => {
-      removeEventListener('keydown', onKey);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-    return;
-  }
-
   const copy = hero.querySelector('.hero-copy');
   let ticking = false;
   const onScroll = () => {
-    if (ticking) return;
+    if (ticking || reduced.matches) return;
     ticking = true;
     requestAnimationFrame(() => {
-      if (copy) {
+      if (copy && !reduced.matches) {
         const y = window.scrollY;
         const progress = Math.min(y / (hero.offsetHeight || 1), 1);
         copy.style.transform = `translateY(${y * 0.16}px)`;
@@ -144,9 +139,19 @@ export function initHero() {
       ticking = false;
     });
   };
+  const onMotionChange = () => {
+    restart();
+    if (reduced.matches && copy) {
+      copy.style.transform = '';
+      copy.style.opacity = '';
+    } else onScroll();
+  };
+  reduced.addEventListener('change', onMotionChange);
   addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
 
   detach = () => {
+    reduced.removeEventListener('change', onMotionChange);
     removeEventListener('scroll', onScroll);
     removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVisibility);

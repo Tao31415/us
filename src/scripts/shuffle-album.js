@@ -41,13 +41,20 @@ export function shuffleAlbumGallery() {
     const active = slide === initial;
     slide.classList.toggle('is-active', active);
     slide.setAttribute('aria-hidden', active ? 'false' : 'true');
-    if (active) slide.setAttribute('transition:name', `album-${slug}`);
-    else slide.removeAttribute('transition:name');
   }
   const captionEl = gallery.querySelector('[data-hero-caption]');
   if (captionEl) captionEl.textContent = initial.dataset.caption ?? '';
-  const initialImg = initial.querySelector('img[data-large-src]');
-  if (initialImg && initial.dataset.large) initialImg.src = initial.dataset.large;
+  // 静态 HTML 优先加载的是默认封面。换成随机封面后，先沿用卡片缩略图，再由高清图覆盖。
+  for (const img of initial.querySelectorAll('img[data-large-src]')) {
+    img.loading = 'eager';
+    img.fetchPriority = 'high';
+    if (initial.dataset.thumb && img.classList.contains('detail__hero-img')) {
+      img.style.backgroundImage = `url("${initial.dataset.thumb}")`;
+    }
+    if (initial.dataset.large && img.getAttribute('src') !== initial.dataset.large) {
+      img.src = initial.dataset.large;
+    }
+  }
 
   for (const file of order) {
     const i = indexByPhoto.get(file);
