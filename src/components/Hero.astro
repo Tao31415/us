@@ -34,10 +34,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
   <div class="hero-media">
     {slides.map((slide, i) => (
       <div
-        class:list={[
-          'hero-slide',
-          { 'is-active': i === 0, 'has-placeholder': Boolean(slide.placeholder) },
-        ]}
+        class:list={['hero-slide', { 'is-active': i === 0 }]}
         data-index={i}
         style={`--gs:${slide.grayscale};--focus:${slide.focus ?? 'center'}`}
         aria-hidden={i === 0 ? 'false' : 'true'}
@@ -45,23 +42,24 @@ const pad = (n: number) => String(n).padStart(2, '0');
         {slide.placeholder && (
           <div
             class="hero-placeholder"
-            style={`background-image:url(${slide.placeholder})`}
+            style={`--preview:url(${slide.placeholder})`}
             aria-hidden="true"
           ></div>
         )}
         {slide.src && (
           <img
             class="hero-img"
-            src={slide.src}
-            srcset={slide.srcSmall ? `${slide.srcSmall} ${slide.smallWidth}w, ${slide.src} ${slide.width}w` : undefined}
+            data-large-src={slide.src}
+            data-srcset={slide.srcSmall ? `${slide.srcSmall} ${slide.smallWidth}w, ${slide.src} ${slide.width}w` : undefined}
             sizes="100vw"
             width={slide.width}
             height={slide.height}
             alt=""
-            loading={i === 0 ? 'eager' : 'lazy'}
-            decoding={i === 0 ? 'sync' : 'async'}
-            fetchpriority={i === 0 ? 'high' : 'low'}
+            decoding="async"
           />
+        )}
+        {i === 0 && slide.src && (
+          <noscript><img class="hero-img" src={slide.src} alt="" /></noscript>
         )}
         <div class="hero-veil"></div>
       </div>

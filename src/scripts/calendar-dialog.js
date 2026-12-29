@@ -1,3 +1,5 @@
+import { initPhotoPreviews } from './photo-preview.js';
+
 const escapeHtml = (value = '') =>
   String(value).replace(
     /[&<>"']/g,
@@ -30,6 +32,7 @@ export function initCalendarDialog() {
     return;
 
   const days = JSON.parse(dataEl.textContent || '[]');
+  let stopPreviews;
   const dateSet = new Set(days.map((entry) => entry.date));
   let year = Number(body.dataset.year);
   let month = Number(body.dataset.month);
@@ -67,6 +70,7 @@ export function initCalendarDialog() {
   }
 
   function closeDayDialog() {
+    stopPreviews?.();
     dayDialog.close();
     dayBackdrop.hidden = true;
   }
@@ -140,12 +144,14 @@ export function initCalendarDialog() {
   calendarDialog.addEventListener('click', onDialogClick);
 
   teardown = () => {
+    stopPreviews?.();
     document.removeEventListener('click', onClick);
     document.removeEventListener('keydown', onKeydown);
     calendarDialog.removeEventListener('click', onDialogClick);
   };
 
   function renderDay(day) {
+    stopPreviews?.();
     const photos = day.photos ?? [];
     dayMeta.innerHTML = `<span>${escapeHtml(day.date)}</span> — ${photos.length} 张照片`;
     if (photos.length === 0) {
@@ -164,15 +170,15 @@ export function initCalendarDialog() {
             data-caption="${escapeHtml(photo.caption)}"
           >
             <img
-              src="${escapeHtml(photo.thumb)}"
-              srcset="${escapeHtml(photo.srcset)}"
-              sizes="(max-width: 720px) 100vw, 50vw"
+              data-src="${escapeHtml(photo.thumb)}"
+              data-srcset="${escapeHtml(photo.srcset)}"
+              sizes="auto, (max-width: 900px) 100vw, 50vw"
               width="${photo.thumbWidth}"
               height="${photo.thumbHeight}"
               loading="lazy"
               decoding="async"
               alt="${escapeHtml(photo.alt)}"
-              style="${photo.placeholder ? `background-image:url(${escapeHtml(photo.placeholder)})` : ''}"
+              data-preview="${escapeHtml(photo.placeholder)}"
             >
           </a>
           ${photo.caption ? `<figcaption>${escapeHtml(photo.caption)}</figcaption>` : ''}
@@ -180,6 +186,7 @@ export function initCalendarDialog() {
       `,
       )
       .join('');
+    stopPreviews = initPhotoPreviews(dayPhotos);
   }
 }
 

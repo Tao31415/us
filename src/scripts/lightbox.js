@@ -1,4 +1,5 @@
 import PhotoSwipeLightbox from 'photoswipe/lightbox';
+import { revealPhoto } from './photo-preview.js';
 
 const instances = new Map();
 let heroOrigin = null;
@@ -61,8 +62,15 @@ function createLightbox(gallerySelector) {
     if (heroOrigin && content.index === heroOrigin.index) {
       const { image } = heroOrigin;
       if (image.naturalWidth) return image.currentSrc || image.src;
+      return image.parentElement.dataset.thumb || src;
     }
-    return src;
+    // 快速打开或连续翻页时，网格可能还没有加载这张缩略图。
+    const thumb = content.data.element?.querySelector('img');
+    if (thumb?.naturalWidth) return thumb.currentSrc || thumb.src;
+    return thumb?.dataset.preview || src;
+  });
+  lightbox.on('contentAppendImage', ({ content }) => {
+    if (content.placeholder?.element instanceof HTMLImageElement) revealPhoto(content.element);
   });
   lightbox.on('destroy', () => {
     heroOrigin = null;

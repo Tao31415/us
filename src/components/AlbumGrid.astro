@@ -27,7 +27,6 @@ const items = albums.map((album, i) => {
     ...album,
     index: i,
     coverSrc: fallback ? `${base}${fallback.thumb}` : null,
-    placeholder: fallback?.placeholder ? `${base}${fallback.placeholder}` : null,
     width: fallback?.thumbWidth,
     height: fallback?.thumbHeight,
     photosJson: JSON.stringify(photos),
@@ -59,15 +58,16 @@ const photoCount = albums.reduce((sum, album) => sum + album.photos.length, 0);
       >
         <div class="album-card-cover">
           {album.coverSrc && (
-            <img
-              src={album.coverSrc}
-              alt={album.title}
-              width={album.width}
-              height={album.height}
-              loading="lazy"
-              decoding="async"
-              style={album.placeholder ? `background-image:url(${album.placeholder})` : undefined}
-            />
+            <>
+              <img
+                alt={album.title}
+                width={album.width}
+                height={album.height}
+                loading="lazy"
+                decoding="async"
+              />
+              <noscript><img src={album.coverSrc} alt={album.title} /></noscript>
+            </>
           )}
         </div>
         <div class="album-card-body">

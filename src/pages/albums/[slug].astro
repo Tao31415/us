@@ -33,9 +33,6 @@ const srcsetOf = (photo: (typeof photos)[number]) =>
   photo.thumb && photo.large
     ? `${base}${photo.thumb} ${photo.thumbWidth}w, ${base}${photo.large} ${photo.width}w`
     : undefined;
-
-const placeholderOf = (photo: (typeof photos)[number]) =>
-  photo.placeholder ? `background-image:url(${base}${photo.placeholder})` : undefined;
 ---
 
 <BaseLayout title={`${album.title} · ${site.title}`} description={album.description || undefined} showHeader={false}>
@@ -68,6 +65,7 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
               data-aspect={photo.aspect ?? 1}
               data-thumb={photo.thumb ? `${base}${photo.thumb}` : undefined}
               data-large={`${base}${photo.large}`}
+              style={photo.placeholder ? `--preview:url(${base}${photo.placeholder})` : undefined}
               data-caption={photo.caption ?? ''}
               aria-hidden={i === initialIndex ? 'false' : 'true'}
             >
@@ -75,28 +73,27 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
                 <img
                   class="detail__hero-backdrop"
                   data-large-src
-                  src={i === initialIndex && photo.large ? `${base}${photo.large}` : undefined}
                   width={photo.width}
                   height={photo.height}
                   alt=""
                   aria-hidden="true"
-                  loading={i === initialIndex ? 'eager' : 'lazy'}
                   decoding="async"
                 />
               )}
               <img
                 class="detail__hero-img"
                 data-large-src
-                src={i === initialIndex && photo.large ? `${base}${photo.large}` : undefined}
                 width={photo.width}
                 height={photo.height}
                 alt={photo.alt ?? photo.caption ?? ''}
                 aria-hidden={photo.alt ?? photo.caption ? undefined : 'true'}
-                loading={i === initialIndex ? 'eager' : 'lazy'}
-                decoding={i === initialIndex ? 'sync' : 'async'}
-                fetchpriority={i === initialIndex ? 'high' : 'low'}
-                style={placeholderOf(photo)}
+                decoding="async"
               />
+              {i === initialIndex && photo.large && (
+                <noscript>
+                  <img class="detail__hero-img" src={`${base}${photo.large}`} alt={photo.alt ?? photo.caption ?? ''} />
+                </noscript>
+              )}
             </div>
           ))}
         </div>
@@ -137,17 +134,20 @@ const placeholderOf = (photo: (typeof photos)[number]) =>
               data-caption={photo.caption ?? ''}
             >
               <img
-                src={`${base}${photo.thumb}`}
-                srcset={srcsetOf(photo)}
-                sizes="(max-width: 600px) 100vw, (max-width: 900px) 50vw, 33vw"
+                data-src={`${base}${photo.thumb}`}
+                data-srcset={srcsetOf(photo)}
+                sizes="auto, (max-width: 600px) 100vw, (max-width: 900px) 50vw, 33vw"
                 width={photo.thumbWidth}
                 height={photo.thumbHeight}
                 alt={photo.alt ?? photo.caption ?? ''}
                 aria-hidden={photo.alt ?? photo.caption ? undefined : 'true'}
                 loading="lazy"
                 decoding="async"
-                style={placeholderOf(photo)}
+                data-preview={photo.placeholder ? `${base}${photo.placeholder}` : ''}
               />
+              <noscript>
+                <img src={`${base}${photo.thumb}`} width={photo.thumbWidth} height={photo.thumbHeight} alt={photo.alt ?? photo.caption ?? ''} />
+              </noscript>
             </a>
           ) : null}
           {photo.caption && (

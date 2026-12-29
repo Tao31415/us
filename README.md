@@ -42,6 +42,7 @@ bun run test:all                              # 快速回归 → 构建 → 产�
 - `bun run test:all` 在构建时清空子进程的 `MEDIA_DIR`，直接使用已入库的照片。已有最新 `dist/` 时，可单独运行 `bun run test:dist` 检查页面及媒体，或运行 `bun run test:e2e` 测试桌面和手机尺寸下的相册、看图、日历及音频交互。
 - 浏览器测试在本机随机端口提供 `/us/`。若 Chromium 缺少 AAC 解码支持，可用已安装的 Google Chrome 运行 `TEST_CHROME=1 bun run test:e2e`。CI 使用 Chrome。
 - 相册动效测试会主动开启正常动画，检查封面和详情页共享的图片容器、返回时的横纵滚动位置、首图和网格的缩放起点、看图时的轮播暂停以及浏览器后退后的再次看图。减少动效模式另有独立用例。
+- 慢网测试会暂缓清晰图响应，逐帧检查占位图到清晰图的淡入，验证远处照片延迟加载和下载失败时保留预览。
 - `bun test --coverage` 只统计当前进程加载的模块，预处理子进程和浏览器中的代码不会计入该百分比。
 
 ## 原始素材在仓库外
@@ -135,8 +136,8 @@ B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/m
 
 `make media` 运行 `scripts/optimize-images.ts`（sharp）生成到 `public/media/`：
 
-- hero：1600px / 2800px WebP
-- 相册：600px thumb、2000px large、24px 模糊占位图
+- hero：1600px / 2800px WebP、32px 模糊占位图
+- 相册：最大宽度 600px 的缩略图、最大宽度 1800px 的大图、24px 模糊占位图
 - 支持 jpg/png/webp/avif/tiff 及 iPhone 的 HEIC/HEIF（sharp 自身不带 HEVC 解码器，
   HEIC 会先用 macOS `sips` 或其它平台的 `ffmpeg` 转成 JPEG 再处理）
 - 清单 `src/data/media-manifest.json` 每次都由源目录全量重建：hero 与每张照片都从 EXIF
@@ -151,6 +152,12 @@ B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/m
 这些产物**提交入库**：`public/media/` 与 `media-manifest.json` 是生成产物，不要手改；
 `site.json` / `albums.json` 里的标题、日期、描述、图注等手填字段由你维护（同步时会保留），
 其中 `hero.slides` 与相册/照片列表会在每次 `make media` 时按源目录同步。
+
+### 照片预览与加载
+
+- 首页和相册轮播先确定顺序，再优先加载当前图，自动播放时低优先级预取下一张。轮播滚出屏幕后暂停翻页和后续预取。
+- 相册网格、日历照片距离视口 400px 以内时，才加载占位图并按显示尺寸选择清晰图。点击封面进入相册或打开全屏看图时，优先沿用已有的缩略图。
+- 清晰图解码完成后在预览上淡入，下载失败时保留预览。已显示的缓存图不会重新变模糊。开启系统「减少动态效果」后直接显示清晰图并停用自动轮播。
 
 ## 音乐
 

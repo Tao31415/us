@@ -5,16 +5,24 @@ import { initHeader } from './header.js';
 import { initHero, teardownHero } from './hero.js';
 import { initLightbox, teardownLightbox } from './lightbox.js';
 import { initMusicPlayer } from './music-player.js';
+import { initPhotoPreviews } from './photo-preview.js';
 import { randomizeAlbumCovers } from './randomize-album-covers.js';
 import { initScrollRow } from './scroll-row.js';
 import { shuffleAlbumGallery } from './shuffle-album.js';
 import { initTransitions } from './transitions.js';
 
+let initialized = false;
+let stopPreviews;
+
 function initAll() {
+  // 首次直达会先执行模块，再收到 astro:page-load。重复搬动轮播节点会中断正在进行的淡入。
+  if (initialized) return;
+  initialized = true;
   initHeader();
   shuffleAlbumGallery();
   initHero();
   initAlbumHero();
+  stopPreviews = initPhotoPreviews(document);
   initFilter();
   initScrollRow();
   initLightbox();
@@ -24,6 +32,9 @@ function initAll() {
 }
 
 document.addEventListener('astro:before-swap', () => {
+  initialized = false;
+  stopPreviews?.();
+  stopPreviews = null;
   teardownHero();
   teardownAlbumHero();
   teardownCalendarDialog();

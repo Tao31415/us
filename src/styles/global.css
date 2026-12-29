@@ -149,6 +149,9 @@ ul {
   filter: blur(24px) grayscale(var(--gs, 0));
   transform: scale(1.1);
 }
+.hero-slide:is(.is-active, :has(.is-loading)) .hero-placeholder {
+  background-image: var(--preview);
+}
 .hero-img {
   position: relative;
   z-index: 1;
@@ -156,17 +159,9 @@ ul {
   height: 100%;
   object-fit: cover;
   object-position: var(--focus, center);
-  background-size: cover;
-  background-position: center;
   filter: grayscale(var(--gs, 0)) contrast(1.04);
   transform: scale(1.035);
-}
-.hero.is-enhanced .hero-slide.has-placeholder .hero-img {
-  opacity: 0;
-  transition: opacity 0.9s ease;
-}
-.hero.is-enhanced .hero-slide.has-placeholder.is-loaded .hero-img {
-  opacity: 1;
+  transition: opacity 0.6s ease;
 }
 .hero-slide.is-active .hero-img {
   animation: hero-drift 26s ease-in-out infinite alternate;
@@ -457,15 +452,15 @@ html.font-pending .detail__title {
   aspect-ratio: 16 / 10;
   overflow: hidden;
   border-radius: var(--radius-card);
-  background: var(--card);
+  background: var(--card) center / cover no-repeat;
 }
 .album-card-cover img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  background-size: cover;
-  background-position: center;
-  transition: transform 0.8s var(--ease-out);
+  transition:
+    opacity 0.32s ease,
+    transform 0.8s var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .album-card:hover .album-card-cover img {
@@ -749,12 +744,12 @@ html.font-pending .detail__title {
 }
 .day-photo a {
   display: block;
+  background: center / cover no-repeat;
 }
 .day-photo img {
   width: 100%;
   height: auto;
-  background-size: cover;
-  background-position: center;
+  transition: opacity 0.32s ease;
 }
 .day-photo::after {
   content: "";
@@ -895,6 +890,7 @@ html.font-pending .detail__title {
 }
 .detail__hero-slide {
   position: absolute;
+  isolation: isolate;
   inset: 0;
   overflow: hidden;
   opacity: 0;
@@ -903,24 +899,33 @@ html.font-pending .detail__title {
 .detail__hero-slide.is-active {
   opacity: 1;
 }
+.detail__hero-slide:where(.is-active, :has(.is-loading))::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+  background-image: var(--cover-thumb, none), var(--preview, none);
+  transform: scale(1.035);
+}
+.detail__hero-slide--portrait::before {
+  background-size: contain;
+  transform: none;
+}
 .detail__hero-img {
+  position: relative;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: center;
-  background-size: cover;
-  background-position: center;
   transform: scale(1.035);
+  transition: opacity 0.5s ease;
 }
 .detail__hero-slide.is-active .detail__hero-img {
   animation: hero-drift 26s ease-in-out infinite alternate;
 }
 .detail__hero-slide--portrait .detail__hero-img {
-  position: relative;
   z-index: 1;
   object-fit: contain;
-  background-size: contain;
-  background-repeat: no-repeat;
   transform: none;
 }
 .detail__hero-slide--portrait.is-active .detail__hero-img {
@@ -932,12 +937,14 @@ body:has(.pswp)
 }
 .detail__hero-backdrop {
   position: absolute;
+  z-index: -1;
   inset: -4%;
   width: 108%;
   height: 108%;
   object-fit: cover;
   filter: blur(28px) brightness(0.45);
   transform: scale(1.06);
+  transition: opacity 0.5s ease;
   pointer-events: none;
 }
 .detail__hero-text {
@@ -1000,13 +1007,14 @@ body:has(.pswp)
 }
 .detail__item a {
   display: block;
+  background: center / cover no-repeat;
 }
 .detail__item img {
   width: 100%;
   height: auto;
-  background-size: cover;
-  background-position: center;
-  transition: transform 0.7s var(--ease-out);
+  transition:
+    opacity 0.32s ease,
+    transform 0.7s var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .detail__item a:hover img {
@@ -1109,6 +1117,27 @@ html[data-astro-transition="next"]::view-transition-new(root) {
 }
 
 /* ------------------------------------------------------------------ photoswipe */
+/* 占位图在下层，只有上面的照片解码后淡入，不改变构图或缩放动画。 */
+.pswp img.pswp__img:not(.pswp__img--placeholder) {
+  transition: opacity 0.28s ease;
+}
+.album-card-cover img:not([src]),
+.hero-img:not([src]),
+.detail__hero-slide img:not([src]) {
+  display: none;
+}
+img[data-preview]:not([src]) {
+  visibility: hidden;
+}
+@media (scripting: none) {
+  img[data-preview] {
+    display: none;
+  }
+}
+img.is-loading {
+  opacity: 0;
+  transition: none;
+}
 /* 看图 UI 始终可见：不依赖 PhotoSwipe 的 pswp--ui-visible 时机，
    避免首次缩放动画被打断时按钮完全不显示 */
 .pswp .pswp__hide-on-close {

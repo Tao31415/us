@@ -1,3 +1,4 @@
+import { loadSlide } from './photo-preview.js';
 import { getAlbumCover, getAlbumOrder, setAlbumCover } from './seed-order.js';
 
 /** 按全局种子确定的顺序重排轮播/网格/看图库，并以全局封面 id 作为首图 */
@@ -8,7 +9,7 @@ export function shuffleAlbumGallery() {
   if (!gallery || !media || !grid || gallery.dataset.ordered) return;
 
   const slides = [...media.querySelectorAll('.detail__hero-slide')];
-  if (slides.length < 2) return;
+  if (!slides.length) return;
   // 用 data-photo 配对，重复调用时也能保持轮播与看图库一一对应
   const pswpByPhoto = new Map(
     [...gallery.querySelectorAll('a[data-pswp]')].map((link) => [link.dataset.photo, link]),
@@ -44,17 +45,11 @@ export function shuffleAlbumGallery() {
   }
   const captionEl = gallery.querySelector('[data-hero-caption]');
   if (captionEl) captionEl.textContent = initial.dataset.caption ?? '';
-  // 静态 HTML 优先加载的是默认封面。换成随机封面后，先沿用卡片缩略图，再由高清图覆盖。
-  for (const img of initial.querySelectorAll('img[data-large-src]')) {
-    img.loading = 'eager';
-    img.fetchPriority = 'high';
-    if (initial.dataset.thumb && img.classList.contains('detail__hero-img')) {
-      img.style.backgroundImage = `url("${initial.dataset.thumb}")`;
-    }
-    if (initial.dataset.large && img.getAttribute('src') !== initial.dataset.large) {
-      img.src = initial.dataset.large;
-    }
+  // 共享封面转场抓取新页面前就沿用卡片缩略图，下层仍保留模糊占位图。
+  if (wanted === cover && initial.dataset.thumb) {
+    initial.style.setProperty('--cover-thumb', `url("${initial.dataset.thumb}")`);
   }
+  loadSlide(initial);
 
   for (const file of order) {
     const i = indexByPhoto.get(file);

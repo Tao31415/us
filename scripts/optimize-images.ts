@@ -588,7 +588,7 @@ if (heroNames.length > 0 && heroCandidates.length === 0) {
 timer.step('封面处理');
 await processCovers();
 
-// Album photos -> 600px thumb + 2000px large + 24px blurred placeholder, content-hash named
+// Album photos -> 600px thumb + 1800px large + 24px blurred placeholder, content-hash named
 const photosDir = path.join(mediaRoot, 'photos');
 let albumSlugs: string[] = [];
 try {

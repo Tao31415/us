@@ -1,4 +1,5 @@
 import { isViewingPhoto, openLightboxAt } from './lightbox.js';
+import { preloadSlides } from './photo-preview.js';
 import { setAlbumCover } from './seed-order.js';
 
 let timer = null;
@@ -26,14 +27,6 @@ export function initAlbumHero() {
   );
   let paused = false;
 
-  function preload(slide) {
-    const src = slide?.dataset.large;
-    if (!src) return;
-    for (const img of slide.querySelectorAll('img[data-large-src]')) {
-      if (img.getAttribute('src') !== src) img.src = src;
-    }
-  }
-
   function show(i) {
     current = (i + slides.length) % slides.length;
     // 轮播切到新大图时同步全局封面 id，返回首页即用这张作封面
@@ -43,18 +36,19 @@ export function initAlbumHero() {
       slide.classList.toggle('is-active', active);
       slide.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
-    preload(slides[current]);
+    preloadSlides(slides, current, !reduced.matches);
     if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
-    // 提前加载下一张，避免淡入时还是空白
-    preload(slides[(current + 1) % slides.length]);
   }
 
   function tick() {
-    if (!paused && !document.hidden && !isViewingPhoto()) show(current + 1);
+    if (paused || document.hidden || isViewingPhoto()) return;
+    // 浏览下方网格时保持当前封面，不在屏幕外继续下载整本相册的大图。
+    if (root.getBoundingClientRect().bottom > 0) show(current + 1);
   }
 
   function restart() {
     clearInterval(timer);
+    preloadSlides(slides, current, !reduced.matches);
     if (slides.length > 1 && !reduced.matches) timer = setInterval(tick, interval);
   }
 
@@ -76,8 +70,6 @@ export function initAlbumHero() {
   reduced.addEventListener?.('change', restart);
   document.addEventListener('visibilitychange', onVisibility);
   if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
-  preload(slides[current]);
-  preload(slides[(current + 1) % slides.length]);
   restart();
 
   detach = () => {

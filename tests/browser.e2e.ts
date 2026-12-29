@@ -61,6 +61,163 @@ async function home() {
   await page.goto('/us/');
   await page.locator('.hero.is-enhanced').waitFor();
 }
+
+// 只拦住清晰图，保留真实的占位图请求和浏览器解码、绘制流程。
+async function holdPhotos(pattern = /-(?:1600|2800|large|thumb)\.webp$/) {
+  const gate = Promise.withResolvers<void>();
+  await page.route(pattern, async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  return gate.resolve;
+}
+
+async function checkFade(selectors: string[], release: () => void) {
+  for (const selector of selectors) {
+    const image = page.locator(selector);
+    await image.waitFor();
+    expect(await image.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
+  }
+  // 每帧取样，避免只检查 CSS 声明或等待固定毫秒数。
+  await page.evaluate((selectors) => {
+    for (const selector of selectors) {
+      const img = document.querySelector<HTMLImageElement>(selector);
+      if (!img) throw new Error('缺少待测图片');
+      img.addEventListener('transitionend', (event) => {
+        if (event.propertyName === 'opacity') img.dataset.fadeDone = '1';
+      });
+      function sample() {
+        if (!img?.isConnected) return;
+        const opacity = Number(getComputedStyle(img).opacity);
+        if (opacity > 0 && opacity < 1 && img.naturalWidth) img.dataset.faded = '1';
+        if (opacity < 1) requestAnimationFrame(sample);
+      }
+      sample();
+    }
+  }, selectors);
+  release();
+  await page.waitForFunction(
+    (selectors) =>
+      selectors.every((s) => {
+        const image = document.querySelector<HTMLImageElement>(s);
+        return image?.dataset.fadeDone === '1' && getComputedStyle(image).opacity === '1';
+      }),
+    selectors,
+  );
+  for (const selector of selectors) {
+    expect(await page.locator(selector).getAttribute('data-faded')).toBe('1');
+  }
+}
+
+test('慢网首页只取当前和下一张，轮播图与相册封面从各自的预览淡入', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const release = await holdPhotos();
+  const covers = new Set<string>();
+  page.on('request', (req) => {
+    if (req.url().endsWith('-thumb.webp')) covers.add(req.url());
+  });
+  await page.goto('/us/', { waitUntil: 'domcontentloaded' });
+  await page.locator('.hero.is-enhanced').waitFor();
+  const loaded = page.locator('.hero-img[src]');
+  expect(await loaded.count()).toBe(Math.min(2, site.hero.slides.length));
+  expect(await loaded.first().getAttribute('fetchpriority')).toBe('high');
+  if (site.hero.slides.length > 1) {
+    expect(await loaded.nth(1).getAttribute('fetchpriority')).toBe('low');
+  }
+  for (const selector of ['.hero-slide.is-active .hero-placeholder', '.album-card-cover']) {
+    expect(
+      await page
+        .locator(selector)
+        .first()
+        .evaluate((el) => getComputedStyle(el).backgroundImage),
+    ).toContain('-lqip.webp');
+  }
+  // 模拟其余图片晚于首张返回，Astro 的页面加载事件落在淡入过程中。
+  const first = '.hero-slide.is-active .hero-img';
+  await page.locator(first).evaluate((img) => {
+    img.addEventListener(
+      'transitionstart',
+      () => document.dispatchEvent(new Event('astro:page-load')),
+      { once: true },
+    );
+  });
+  await checkFade([first, '.album-card:first-child img'], release);
+  expect(covers.size).toBeLessThanOrEqual(albums.length);
+});
+
+const bigAlbum = albums.find((album) => album.photos.length >= 30);
+test.skipIf(!bigAlbum)('慢网相册首图和网格淡入，远处的照片滚动到附近才加载', async () => {
+  if (!bigAlbum) throw new Error('缺少大相册');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const release = await holdPhotos();
+  const previews = new Set<string>();
+  page.on('request', (req) => {
+    if (req.url().endsWith('-lqip.webp')) previews.add(req.url());
+  });
+  await page.goto(`/us/albums/${bigAlbum.slug}/`, { waitUntil: 'domcontentloaded' });
+  await page.locator('.detail__item img[src]').first().waitFor();
+  const hero = '.detail__hero-slide.is-active';
+  expect(await page.locator('.detail__hero-img[src]').count()).toBe(2);
+  expect(
+    await page.locator(hero).evaluate((el) => getComputedStyle(el, '::before').backgroundImage),
+  ).toContain('-lqip.webp');
+  expect(previews.size).toBeLessThan(bigAlbum.photos.length / 2);
+  const last = page.locator('.detail__item img').last();
+  expect(await last.getAttribute('src')).toBeNull();
+  const height = await last.evaluate((img) => img.clientHeight);
+  expect(height).toBeGreaterThan(0);
+  await checkFade(
+    [`${hero} .detail__hero-img`, '.detail__item:nth-child(1 of .detail__item) img'],
+    release,
+  );
+  await last.scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => {
+    const images = document.querySelectorAll<HTMLImageElement>('.detail__item img');
+    return images[images.length - 1].naturalWidth > 0;
+  });
+  expect(Math.abs((await last.evaluate((img) => img.clientHeight)) - height)).toBeLessThanOrEqual(
+    1,
+  );
+});
+
+test('减少动效时不预取下一张，清晰图下载失败仍显示占位图', async () => {
+  await page.route(/\/media\/hero\/.*-(?:1600|2800)\.webp$/, (route) => route.abort());
+  await home();
+  expect(await page.locator('.hero-img[src]').count()).toBe(1);
+  const current = page.locator('.hero-slide.is-active');
+  const state = await current.locator('.hero-img').evaluate((img: HTMLImageElement) => ({
+    broken: img.complete && !img.naturalWidth,
+    opacity: getComputedStyle(img).opacity,
+    transition: getComputedStyle(img).transitionDuration,
+  }));
+  expect(state).toEqual({ broken: true, opacity: '0', transition: '0s' });
+  expect(
+    await current
+      .locator('.hero-placeholder')
+      .evaluate((el) => getComputedStyle(el).backgroundImage),
+  ).toContain('-lqip.webp');
+});
+
+test.skipIf(!dated.length)('慢网日历从占位图淡入，点开后从同一张缩略图过渡到原尺寸', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await home();
+  const showThumb = await holdPhotos(/-thumb\.webp$/);
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('.calendar-day--has').first().click();
+  const first = '.day-photo:first-child img';
+  await checkFade([first], showThumb);
+  const thumb = await page.locator(first).evaluate((img: HTMLImageElement) => img.currentSrc);
+  const showLarge = await holdPhotos(/-large\.webp$/);
+  await page.locator(first).click();
+  await waitForViewer();
+  const active = '.pswp__item[aria-hidden="false"]';
+  expect(await page.locator(`${active} img.pswp__img--placeholder`).getAttribute('src')).toBe(
+    thumb,
+  );
+  await checkFade([`${active} img.pswp__img:not(.pswp__img--placeholder)`], showLarge);
+});
+
 async function play() {
   await page.locator('.player-toggle').click();
   await page.locator('[data-play]').click();
@@ -252,6 +409,14 @@ test.skipIf(!multiPhotoAlbum)('正常动画模式下相册按时切换，悬停�
   expect((await active.getAttribute('data-photo')) === first).toBe(false);
   expect(await active.getAttribute('aria-hidden')).toBe('false');
   await active.locator('img.detail__hero-img').evaluate((img: HTMLImageElement) => img.decode());
+  const beforeScroll = await active.getAttribute('data-photo');
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }),
+  );
+  if (await hero.evaluate((el) => el.getBoundingClientRect().bottom <= 0)) {
+    await page.clock.fastForward(interval);
+    expect(await active.getAttribute('data-photo')).toBe(beforeScroll);
+  }
 });
 
 test.skipIf(audioManifest.tracks.length < 2)(
@@ -401,6 +566,14 @@ for (const portrait of [false, true]) {
       const hero = page.locator('.detail__hero');
       const image = hero.locator('.is-active .detail__hero-img');
       await image.evaluate((img: HTMLImageElement) => img.decode());
+      const preview = await hero.locator('.is-active').evaluate((slide) => {
+        const style = getComputedStyle(slide, '::before');
+        return {
+          size: style.backgroundSize,
+          hasThumb: style.backgroundImage.includes('-thumb.webp'),
+        };
+      });
+      expect(preview).toEqual({ size: portrait ? 'contain' : 'cover', hasThumb: true });
       await hero.click();
       await waitForViewer();
       const bounds = await image.evaluate((img: HTMLImageElement) => {

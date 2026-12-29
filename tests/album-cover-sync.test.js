@@ -121,6 +121,10 @@ class FakeElement {
   addEventListener() {}
   removeEventListener() {}
 
+  getBoundingClientRect() {
+    return { bottom: 800 };
+  }
+
   matches(selector) {
     const parts = selector.trim().split(/\s+/);
     if (!matchesSimple(this, parsePart(parts.at(-1)))) return false;

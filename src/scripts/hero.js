@@ -1,4 +1,5 @@
 import { isViewingPhoto } from './lightbox.js';
+import { preloadSlides } from './photo-preview.js';
 import { seededOrder } from './seed-order.js';
 
 let timer;
@@ -30,25 +31,7 @@ export function initHero() {
     if (indicators && dotByIdx.get(i)) indicators.append(dotByIdx.get(i));
   }
 
-  // 乱序后的首张优先加载，其余懒加载；清晰图加载完成后淡入盖住 LQIP
-  slides.forEach((slide, n) => {
-    const img = slide.querySelector('.hero-img');
-    if (!img) {
-      slide.classList.add('is-loaded');
-      return;
-    }
-    if (n === 0) {
-      img.loading = 'eager';
-      img.decoding = 'sync';
-      img.fetchPriority = 'high';
-    } else {
-      img.loading = 'lazy';
-      img.fetchPriority = 'low';
-    }
-    const markLoaded = () => slide.classList.add('is-loaded');
-    if (img.complete && img.naturalWidth > 0) markLoaded();
-    else img.addEventListener('load', markLoaded, { once: true });
-  });
+  if (!slides.length) return;
   const counter = hero.querySelector('[data-current]');
   const subtitleWrap = hero.querySelector('[data-hero-subtitle]');
   const subtitle = subtitleWrap?.querySelector('span > span') ?? null;
@@ -62,6 +45,7 @@ export function initHero() {
 
   function show(i, isLoop = false, silent = false) {
     index = (i + slides.length) % slides.length;
+    preloadSlides(slides, index, !reduced.matches);
     if (isLoop) document.dispatchEvent(new CustomEvent('hero:loop'));
     slides.forEach((slide, n) => {
       slide.classList.toggle('is-active', n === index);
@@ -87,8 +71,8 @@ export function initHero() {
   }
 
   function tick() {
-    if (!paused && !document.hidden && !isViewingPhoto())
-      show(index + 1, index + 1 >= slides.length);
+    if (paused || document.hidden || isViewingPhoto()) return;
+    if (hero.getBoundingClientRect().bottom > 0) show(index + 1, index + 1 >= slides.length);
   }
 
   function restart() {
@@ -140,6 +124,7 @@ export function initHero() {
     });
   };
   const onMotionChange = () => {
+    preloadSlides(slides, index, !reduced.matches);
     restart();
     if (reduced.matches && copy) {
       copy.style.transform = '';

@@ -1,3 +1,4 @@
+import { revealPhoto } from './photo-preview.js';
 import { getAlbumCover } from './seed-order.js';
 
 /** 按全局封面 id 设置卡片封面（初始由种子顺序中第一张横图决定，详情轮播切换后会更新） */
@@ -21,7 +22,8 @@ export function randomizeAlbumCovers() {
     if (img.getAttribute('src') !== pick.src) img.src = pick.src;
     if (pick.width) img.width = pick.width;
     if (pick.height) img.height = pick.height;
-    if (pick.placeholder) img.style.backgroundImage = `url("${pick.placeholder}")`;
+    img.parentElement.style.backgroundImage = pick.placeholder ? `url("${pick.placeholder}")` : '';
+    revealPhoto(img);
     const href = new URL(card.getAttribute('href') || location.href, location.origin);
     href.searchParams.set('photo', coverFile);
     card.href = href.pathname + href.search;
