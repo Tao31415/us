@@ -32,7 +32,7 @@
 - 格式化与 lint 使用 **Biome**（`biome.jsonc`）。修改代码后运行 `bun run format`。保留 `.astro` 的纯格式化配置，关闭 lint 和自动整理 import，避免删除模板引用。
 - 本地完整验证依次执行 `bun run format:check`、`bun run check`、`bun run test:all`。首次可用 `bunx --bun playwright install --only-shell chromium` 安装测试浏览器。完整媒体检查需要 ffmpeg 和 ffprobe。若 Chromium 无法解码 AAC，可用已安装的 Chrome 执行 `TEST_CHROME=1 bun run test:e2e`。
 - 可选 WebKit 验证使用 `bunx --bun playwright install webkit` 和 `TEST_WEBKIT=1 bun run test:e2e`。PhotoSwipe 在 WebKit 上会等大图解码后再插入 DOM，慢网测试应先确认缩略图可见，放行请求后再逐帧验证淡入。
-- [部署工作流](.github/workflows/deploy.yml) 在面向 main 的 PR、推送到 main 和手动触发时运行。安装 Bun 1.5.x 和锁定依赖（`bun install --frozen-lockfile`），执行 `bunx biome check .` 与 `bun run check`，准备 ffmpeg、ffprobe 和 Chrome，再运行 `TEST_CHROME=1 bun run test:all`。PR 仅验证，其他触发方式在成功后上传 `dist/` 并部署 Pages。
+- [部署工作流](.github/workflows/deploy.yml) 在面向 main 的 PR、推送到 main 和手动触发时运行。CI 固定使用 Bun 1.5.0，执行 `bun install --frozen-lockfile`、`bunx --bun biome check .` 与 `bun --bun run check`，准备 ffmpeg、ffprobe 和 Chrome，再运行 `TEST_CHROME=1 bun --bun run test:all`。PR 仅验证，其他触发方式在成功后上传 `dist/` 并部署 Pages。
 
 ## 原始素材在仓库外（重要）
 

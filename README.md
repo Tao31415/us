@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-环境：bun >= 1.5（自带包管理，无需单独装 node/pnpm）。
+本地需要 Bun 1.5 或更高版本。要和 CI 保持一致，请使用 **Bun 1.5.0**。Bun 自带包管理器。
 
 ```sh
 bun install
@@ -252,6 +252,8 @@ Makefile                快速命令入口
 ```
 
 ## 部署
+
+工作流用 `oven-sh/setup-bun` 安装固定版本的 Bun，并用 `--bun` 运行项目的检查、构建和测试命令。检出代码和发布 Pages 的官方 Action 使用各自声明的运行时，由 GitHub 托管的 runner 提供。
 
 面向 `main` 的 PR、推送到 `main` 和手动触发的工作流都会执行依赖安装、Biome 检查、Astro 类型检查及 `bun run test:all`。
 PR 仅运行检查。推送和手动触发时，全部检查通过后才会上传 `dist/` 并部署到 GitHub Pages。
