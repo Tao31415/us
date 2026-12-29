@@ -45,7 +45,7 @@ make media MEDIA_DIR=/path/to/media
 
 相册目录改名会表现为删除旧相册和新增相册。执行全量同步前需确认源目录完整，特别注意仍有部分照片时防清空检查不会拦截局部删除。`make dev` 也会同步素材。只看已入库版本用 `make dev MEDIA_DIR=''`。
 
-相册标题变化后运行 `bun run build:font`，按正常代码流程提交字体和 CSS。CI 没有 `MEDIA_DIR` 时继续使用已入库数据。
+`make dev` 在相册同步后、启动 Astro 前运行 `bun run build:font --if-needed`。即便本次没有新增相册或指定了 `MEDIA_DIR=''`，也会检查当前 hero 和相册标题的用字。已有字体覆盖完整时直接复用。缺字或产物缺失时需按 [README](../README.md#hero-标题字体按需子集) 准备字体包及 Python 依赖。仅执行 `make media` 后可手动运行 `bun run build:font`。字体与 CSS 按正常代码流程提交，CI 继续使用已入库产物。
 
 ## macOS 伴随文件
 

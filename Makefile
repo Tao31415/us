@@ -11,7 +11,7 @@ AUDIO_DIR ?= /Users/mac/Pictures/us/audio
 .PHONY: help dev check-hero preview-media media deploy audio videos check-videos check-hidden clean-hidden
 
 help:
-	@echo "make dev          启动本地 dev 预览（预处理并同步数据 + astro dev）"
+	@echo "make dev          同步素材、按需更新标题字体并启动 Astro 预览"
 	@echo "make check-hero   快速照片检查：hero 照片必须全部为横图（宽 > 高）"
 	@echo "make preview-media 只读预览相册、照片和文案变更，不生成图片"
 	@echo "make media        快速照片预处理（MEDIA_DIR 原图 → public/media WebP，入库）"
@@ -28,7 +28,7 @@ help:
 	@echo "  make audio AUDIO_DIR=/path/to/music             指定音频源目录"
 	@echo "  make audio AUDIO_EXTRA=\"新歌名.mp3\"              追加单曲（源文件名）"
 
-# 传递 MEDIA_DIR，让 prepare:media 按源目录预处理并同步 manifest/site.json/albums.json
+# bun dev 按顺序同步素材、检查标题字体、启动 Astro，构建流程不依赖本地字体工具。
 dev:
 	MEDIA_DIR="$(MEDIA_DIR)" bun dev
 

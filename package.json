@@ -11,7 +11,7 @@
     "prepare:videos": "bun scripts/prepare-videos.ts",
     "check:videos": "bun scripts/check-videos.ts",
     "prepare:media": "bun run check:videos && bun scripts/optimize-images.ts",
-    "dev": "bun run prepare:media && astro dev",
+    "dev": "bun run prepare:media && bun run build:font --if-needed && astro dev",
     "build": "bun run prepare:media && astro build",
     "check": "astro check",
     "test": "bun test",

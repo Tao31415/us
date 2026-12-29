@@ -9,7 +9,7 @@
 
 | 命令                   | 说明                                                                       |
 | ---------------------- | -------------------------------------------------------------------------- |
-| `make dev`             | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
+| `make dev`             | 快速本地预览（同步素材 → 按需更新标题字体 → `astro dev`）                  |
 | `make check-hero`      | 快速照片检查：hero 照片必须全部为横图（宽 > 高）                           |
 | `make preview-media`   | 只读预览相册、照片增删与文案变化                                           |
 | `make media`           | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
@@ -119,7 +119,7 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
   也可追加额外字符：`bun run build:font "额外文字"`。
 - 需要本机有 `python3` 及 `fontTools`、`brotli`（`pip install fonttools brotli`）；缺失时脚本会报错中止，
   不改动已入库的字体与 CSS。
-- **标题文字变了必须重新生成**，否则新字不在子集里，会静默回退到宋体：
+- `make dev` / `bun dev` 在素材同步之后、启动 Astro 之前执行 `bun run build:font --if-needed`。字体和 CSS 已覆盖标题用字时跳过，保留手工追加的字符，不依赖源包与 Python。仅开发启动自动检查，`make media`、构建和 CI 不自动生成。可用以下命令强制重建。
 
   ```sh
   # 1. 解包字体包（首次或升级版本时；默认解到 /tmp/lxgw_pkg/package）

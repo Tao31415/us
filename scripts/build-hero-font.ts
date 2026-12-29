@@ -4,7 +4,7 @@
  * 输出单个 woff2 到 public/fonts/ 并生成 src/styles/hero-font.css。
  *
  * 默认自动收集所有使用 --font-hero 的大字：hero 标题 + 相册详情标题。
- * 用法：bun scripts/build-hero-font.ts [额外文字]
+ * 用法：bun scripts/build-hero-font.ts [--if-needed] [额外文字]
  *
  * 需要本机有 python3 + fontTools + brotli（pip install fonttools brotli）。
  * 字体产物提交入库，CI 不执行本脚本。
@@ -64,7 +64,7 @@ merged.flavor = "woff2"
 merged.save(out)
 `;
 
-async function collectText(): Promise<string> {
+async function collectText(extra: string[]): Promise<string> {
   const [site, albums] = await Promise.all([
     readFile(path.resolve('src/data/site.json'), 'utf8').then(JSON.parse),
     readFile(path.resolve('src/data/albums.json'), 'utf8').then(JSON.parse),
@@ -73,9 +73,22 @@ async function collectText(): Promise<string> {
     site.hero?.title ?? '',
     ...(site.hero?.titleLines ?? []),
     ...(albums.albums ?? []).map((album: { title?: string }) => album.title ?? ''),
-    ...process.argv.slice(2),
+    ...extra,
   ];
   return [...new Set(parts.join(''))].join('');
+}
+
+/** 与产物测试共用覆盖标记。先检查已入库文件，命中时无需字体源包或 Python。 */
+async function coversTitles(text: string): Promise<boolean> {
+  const font = Bun.file(path.join(OUT_DIR, OUT_FILE));
+  const css = Bun.file(OUT_CSS);
+  if (!(await font.exists()) || !(await css.exists())) return false;
+  if ((await font.slice(0, 4).text()) !== 'wOF2') return false;
+  const styles = await css.text();
+  const covered = styles.match(/覆盖: (.*?) \*\//)?.[1];
+  if (!covered || !styles.includes(`/us/fonts/${OUT_FILE}`)) return false;
+  // 手动追加的字继续保留。调整顺序、重复用字和换行都不需要重新生成。
+  return [...text].every((char) => /\s/.test(char) || covered.includes(char));
 }
 
 interface PickedSubset {
@@ -117,8 +130,20 @@ async function pickSubsets(css: string, text: string): Promise<PickedSubset[]> {
 }
 
 async function main() {
-  const text = await collectText();
-  const css = await readFile(path.join(PKG, 'lxgwwenkailite-bold.css'), 'utf8');
+  const args = process.argv.slice(2);
+  const ifNeeded = args[0] === '--if-needed';
+  const text = await collectText(ifNeeded ? args.slice(1) : args);
+  if (ifNeeded && (await coversTitles(text))) {
+    console.log('[font] 现有字体已覆盖全部标题，跳过生成');
+    return;
+  }
+  const source = path.join(PKG, 'lxgwwenkailite-bold.css');
+  if (!(await Bun.file(source).exists())) {
+    throw new Error(
+      `[font] 未找到字体源文件 ${source}。请按 README 的标题字体说明解包字体或设置 LXGW_PKG_DIR，再重新运行命令。原字体与 CSS 未改动。`,
+    );
+  }
+  const css = await readFile(source, 'utf8');
   const picked = await pickSubsets(css, text);
   if (picked.length === 0) {
     console.error(
@@ -166,6 +191,7 @@ async function main() {
   src: url('${base}fonts/${OUT_FILE}') format('woff2');
 }
 `;
+  await mkdir(path.dirname(OUT_CSS), { recursive: true });
   await writeFile(OUT_CSS, cssOut, 'utf8');
   console.log(`字样子集 → public/fonts/${OUT_FILE}（覆盖 ${covered.length} 个字符）`);
   console.log('CSS → src/styles/hero-font.css');

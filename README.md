@@ -8,14 +8,14 @@
 
 ```sh
 bun install
-make dev        # 按 MEDIA_DIR 预处理并同步数据，启动本地预览
+make dev        # 同步素材，按需更新标题字体，启动本地预览
 ```
 
 ## Make 快捷命令
 
 | 命令                 | 说明                                                                       |
 | -------------------- | -------------------------------------------------------------------------- |
-| `make dev`           | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
+| `make dev`           | 快速本地预览（同步素材 → 按需更新标题字体 → `astro dev`）                  |
 | `make check-hero`    | 快速照片检查：hero 照片必须是横图（宽 > 高）                               |
 | `make preview-media` | 只读预览相册、照片增删和文案字段变化，不生成图片                           |
 | `make media`         | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
@@ -117,7 +117,10 @@ make check-hero
 hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 **霞鹜文楷（LXGW WenKai Lite Bold）**，
 只打包标题用到的字符子集，产物是 `public/fonts/*.woff2` 和 `src/styles/hero-font.css`
 （由 `scripts/build-hero-font.ts` 生成）。
-**改了任意标题文字后必须重新生成**，否则新字会静默回退到宋体：
+`make dev` 和 `bun dev` 在素材同步后、启动 Astro 前自动执行 `bun run build:font --if-needed`。
+字体和 CSS 已覆盖全部标题时直接复用，不需要字体源包和 Python。新增用字、字体缺失或 CSS 覆盖记录失效时自动生成。
+依赖缺失会中止本次启动，补齐后重新执行即可。开发服务器运行中改标题，重启 `make dev` 即可重新检查。
+单独运行 `make media`、`bun run build` 和 CI 不自动生成字体。需要强制精简多余字符时可手动生成。
 
 ```sh
 # 首次或升级字体版本时解包 npm 源（默认解到 /tmp/lxgw_pkg/package，已解包过可跳过）

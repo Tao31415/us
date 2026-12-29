@@ -305,7 +305,9 @@ function reportAlbums(plan: Awaited<ReturnType<typeof planAlbums>>, previewOnly:
     console.log('[albums] 仅比较相册目录、照片文件名和文案，不检查图片内容及封面，不写入文件。');
   }
   if (plan.titlesChanged) {
-    console.log('[albums] 相册标题有变化，同步后请运行 bun run build:font 重新生成标题字体。');
+    console.log(
+      '[albums] 相册标题有变化，make dev 会自动检查字体，单独同步后可运行 bun run build:font。',
+    );
   }
 }
 
