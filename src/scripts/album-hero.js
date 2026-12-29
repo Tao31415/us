@@ -18,7 +18,7 @@ export function initAlbumHero() {
   const captionEl = root.querySelector('[data-hero-caption]');
   const interval = Number(root.dataset.interval) || 5000;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (slides.length < 2) return;
+  if (slides.length === 0) return;
 
   let current = Math.max(
     0,
@@ -55,7 +55,7 @@ export function initAlbumHero() {
 
   function restart() {
     clearInterval(timer);
-    if (!reduced) timer = setInterval(tick, interval);
+    if (slides.length > 1 && !reduced) timer = setInterval(tick, interval);
   }
 
   const onPointerEnter = () => (paused = true);

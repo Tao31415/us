@@ -13,6 +13,9 @@
     "build": "bun run prepare:media && astro build",
     "check": "astro check",
     "test": "bun test",
+    "test:dist": "TEST_DIST=1 bun test ./tests/assets.test.ts",
+    "test:e2e": "bun test ./tests/browser.e2e.ts --timeout 30000",
+    "test:all": "bun test && MEDIA_DIR='' bun run build && bun run test:dist && bun run test:e2e",
     "format": "biome check --write .",
     "format:check": "biome check .",
     "preview": "astro preview",
@@ -28,6 +31,7 @@
     "@astrojs/check": "^0.9.12",
     "@biomejs/biome": "^2.6.12",
     "@types/bun": "^1.5.0",
+    "playwright": "^1.66.1",
     "typescript": "^6.0.3"
   }
 }

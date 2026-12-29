@@ -29,6 +29,20 @@ make deploy PHOTO_MSG="photos: 新增九寨沟 hero 照片"
 
 其它 bun 脚本：`bun run build`（构建）、`bun run check`（Astro 类型检查）、`bun run format`（Biome 格式化）、`bun run check:hero`。
 
+## 自动化测试
+
+```sh
+bun test                                      # 快速回归，无需浏览器或仓库外素材
+bunx --bun playwright install --only-shell chromium  # 首次运行浏览器测试时安装
+bun run test:all                              # 快速回归 → 构建 → 产物检查 → 浏览器测试
+```
+
+- `bun test` 校验相册排序与封面、WebP 尺寸、歌单、标题字体子集和快速部署限制。预处理测试使用临时目录里的合成素材，部署测试只向临时本地 Git 仓库推送。
+- 完整验证需要 `ffmpeg` 和 `ffprobe`。本机缺少工具时，Bun 会标记并跳过依赖它们的测试。CI 会先准备好这两个工具。
+- `bun run test:all` 在构建时清空子进程的 `MEDIA_DIR`，直接使用已入库的照片。已有最新 `dist/` 时，可单独运行 `bun run test:dist` 检查页面及媒体，或运行 `bun run test:e2e` 测试桌面和手机尺寸下的相册、看图、日历及音频交互。
+- 浏览器测试在本机随机端口提供 `/us/`。若 Chromium 缺少 AAC 解码支持，可用已安装的 Google Chrome 运行 `TEST_CHROME=1 bun run test:e2e`。CI 使用 Chrome。
+- `bun test --coverage` 只统计当前进程加载的模块，预处理子进程和浏览器中的代码不会计入该百分比。
+
 ## 原始素材在仓库外
 
 **原图与音频源不在仓库里**，仓库只提交处理后的产物（换机器时用环境变量指定源目录）：
@@ -128,6 +142,7 @@ B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/m
   读出拍摄日期 `date`（日历按照片 `date` 分组）
 - 同步 `src/data/site.json` 的 `hero.slides`：删除源目录已删除/非横图的 slide，自动补上新增横图；
   已有 slide 的顺序、`grayscale`/`focus` 等手填字段保留，其余 `site.json` 字段不动
+- 若 hero 源照片全为竖图或方图，脚本会在清理旧产物及写入配置前中止
 - 同步 `src/data/albums.json`：删除源目录已不存在的相册/照片，自动补上新增的相册/照片；
   已有相册的 `title`/`date`/`description`/`tags`/图注等手填内容与顺序保留，
   新相册的 `title`/`no`/`date`/`tags`/`description` 留空待手填
@@ -150,7 +165,7 @@ make audio AUDIO_DIR=... AUDIO_EXTRA="新歌名.mp3"        # 临时追加单曲
   下的源文件名 `file`（含扩展名）；`id` 是输出文件名（ASCII 英文 slug），歌名含中文等
   非 ASCII 字符时必须手写，`artist` 可选
 - 产物 `public/audio/*.m4a`（ASCII 英文文件名）与 `src/data/audio-manifest.json` 提交入库；
-  不在歌单里的旧 m4a 会被脚本自动清理
+  不在歌单里的旧 m4a 会被脚本自动清理。若一首歌都匹配不到，脚本会中止并保留原有产物和歌单
 - 源文件只读，不复制进仓库
 - 播放器在 `BaseLayout` 中带 `transition:persist`，首页与相册页之间切换、PhotoSwipe
   看图时按钮保持可见、音乐不中断（`.player` 的 `z-index` 高于看图遮罩；日历弹窗是
@@ -204,5 +219,5 @@ Makefile                快速命令入口
 
 ## 部署
 
-push 到 `main` 触发 GitHub Actions（`.github/workflows/deploy.yml`）：setup-bun → `bun install --frozen-lockfile` → `bunx biome check .` → `bun run check` → `bun run build`
-→ 上传 `dist/` 并部署到 GitHub Pages。
+面向 `main` 的 PR、推送到 `main` 和手动触发的工作流都会执行依赖安装、Biome 检查、Astro 类型检查及 `bun run test:all`。
+PR 仅运行检查。推送和手动触发时，全部检查通过后才会上传 `dist/` 并部署到 GitHub Pages。

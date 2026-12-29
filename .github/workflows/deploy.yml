@@ -3,15 +3,16 @@ name: Deploy static site to GitHub Pages
 on:
   push:
     branches: ["main"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
-  group: "pages"
+  group: ${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.number) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -30,18 +31,34 @@ jobs:
         run: bunx biome check .
       - name: Type check
         run: bun run check
-      - name: Test
-        run: bun test
-      - name: Build site
-        run: bun run build
+      - name: Ensure FFmpeg and Chrome are available
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          if ! command -v google-chrome; then
+            bunx --bun playwright install --with-deps chrome
+          fi
+      - name: Test, build and verify the site in Chrome
+        env:
+          TEST_CHROME: "1"
+        run: bun run test:all
       - name: Setup Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
 
   deploy:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

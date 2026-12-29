@@ -62,6 +62,8 @@ export function initMusicPlayer() {
 
   const prefs = readPrefs();
   let current = typeof prefs.index === 'number' ? prefs.index : -1;
+  // 本页以内存记录用户意愿，即使浏览器禁用存储也要尊重手动暂停。
+  let autoplayEnabled = prefs.autoplay !== false;
   let wantAutoplay = false;
   let suppressAutoplayPref = false;
 
@@ -125,15 +127,15 @@ export function initMusicPlayer() {
     }
     audio.play().catch(() => {
       // 被自动播放策略拦截时保持暂停态；仅在用户意愿是自动播放时等首次交互恢复
-      if (readPrefs().autoplay !== false) armAutoplayResume();
+      if (autoplayEnabled) armAutoplayResume();
       paintPlayState();
     });
   };
 
   const pause = () => {
-    suppressAutoplayPref = true;
+    autoplayEnabled = false;
+    wantAutoplay = false;
     audio.pause();
-    suppressAutoplayPref = false;
   };
 
   const next = () => {
@@ -169,9 +171,9 @@ export function initMusicPlayer() {
     next();
     suppressAutoplayPref = false;
   });
-  // 一轮轮播（hero 循环回到第一张）时让音乐接续进度而非重播
+  // 轮播循环不能覆盖用户手动暂停的选择。
   document.addEventListener('hero:loop', () => {
-    if (audio.paused && current >= 0 && audio.currentTime > 0) {
+    if (autoplayEnabled && audio.paused && current >= 0 && audio.currentTime > 0) {
       play();
     }
   });
@@ -238,20 +240,21 @@ export function initMusicPlayer() {
   // 偏好是「关」（用户主动暂停过）→ 只选中不出声
   const startIndex = current >= 0 && buttons[current] ? current : 0;
   if (buttons[startIndex]) {
-    const shouldAutoplay = prefs.autoplay !== false;
     load(startIndex, false);
-    if (shouldAutoplay) play();
+    if (autoplayEnabled) play();
   }
   paintPlayState();
 
   // 用户的真实意图：点了播放 → 以后自动播；点了暂停 → 以后不自动播
   audio.addEventListener('play', () => {
+    autoplayEnabled = true;
     clearAutoplayResume();
     writePrefs({ autoplay: true });
   });
   audio.addEventListener('pause', () => {
     // 排除切歌/播完时的内部暂停，只记用户手动的
     if (suppressAutoplayPref) return;
+    autoplayEnabled = false;
     clearAutoplayResume();
     writePrefs({ autoplay: false });
   });

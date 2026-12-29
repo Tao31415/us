@@ -220,6 +220,10 @@ async function main(): Promise<void> {
     resolved.push({ entry, srcFile, id, outFile: `${id}.${EXT}` });
   }
 
+  if (resolved.length === 0) {
+    throw new Error('未匹配到任何曲目，请检查 AUDIO_DIR 和歌单。已保留原有音频和清单。');
+  }
+
   timer.step('转码与探测');
   const audioDir = path.resolve(SRC_DIR);
   const startedAt = progressStart('audio', audioDir, resolved.length, '首');

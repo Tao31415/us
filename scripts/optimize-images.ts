@@ -578,6 +578,12 @@ await runPool(
 );
 progressDone('media', 'hero', heroNames.length, '张', heroStartedAt, outputBytes.get('hero'));
 
+// 源目录非空也可能全被方向检查过滤。必须在清理旧产物和写入清单之前中止。
+if (heroNames.length > 0 && heroCandidates.length === 0) {
+  console.error('[media] 中止：hero 目录没有可用的横图，已保留原有产物和配置。');
+  process.exit(1);
+}
+
 // Bilibili covers -> 640x360 16:9 WebP q80, content-hash named
 timer.step('封面处理');
 await processCovers();
