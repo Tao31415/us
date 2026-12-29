@@ -1,4 +1,6 @@
-export function shareAddress(date, photo) {
+import type PhotoSwipe from 'photoswipe';
+
+export function shareAddress(date: string, photo?: string) {
   const url = new URL(location.pathname, location.origin);
   url.searchParams.set('date', date);
   if (photo) url.searchParams.set('photo', photo);
@@ -6,7 +8,9 @@ export function shareAddress(date, photo) {
 }
 
 // 复制和降级输入框都要留在 PhotoSwipe 的焦点范围内。
-export function registerPhotoShare(viewer) {
+export function registerPhotoShare(viewer: PhotoSwipe) {
+  const { element, ui } = viewer;
+  if (!element || !ui) return;
   const panel = document.createElement('div');
   panel.className = 'calendar-share';
   panel.hidden = true;
@@ -16,12 +20,12 @@ export function registerPhotoShare(viewer) {
   input.readOnly = true;
   input.setAttribute('aria-label', '单张照片链接');
   panel.append(status, input);
-  viewer.element.append(panel);
-  let timer;
+  element.append(panel);
+  let timer: number | undefined;
   let generation = 0;
   function reset() {
     generation++;
-    clearTimeout(timer);
+    window.clearTimeout(timer);
     panel.hidden = true;
   }
   input.addEventListener('keydown', (event) => {
@@ -29,11 +33,11 @@ export function registerPhotoShare(viewer) {
     event.preventDefault();
     event.stopPropagation();
     reset();
-    viewer.element.querySelector('.pswp__button--copy-photo')?.focus();
+    element.querySelector<HTMLButtonElement>('.pswp__button--copy-photo')?.focus();
   });
   viewer.on('change', reset);
   viewer.on('close', reset);
-  viewer.ui.registerElement({
+  ui.registerElement({
     name: 'copy-photo',
     title: '复制单张照片链接',
     ariaLabel: '复制单张照片链接',
@@ -43,15 +47,17 @@ export function registerPhotoShare(viewer) {
     async onClick() {
       reset();
       const id = generation;
-      const photo = viewer.currSlide.data.element.dataset.photoId;
-      const url = shareAddress(new URLSearchParams(location.search).get('date'), photo);
+      const photo = viewer.currSlide?.data.element?.dataset.photoId;
+      const date = new URLSearchParams(location.search).get('date');
+      if (!photo || !date) return;
+      const url = shareAddress(date, photo);
       try {
         await navigator.clipboard.writeText(url.href);
         if (id !== generation) return;
         panel.hidden = false;
         input.hidden = true;
         status.textContent = '已复制单张链接';
-        timer = setTimeout(reset, 3500);
+        timer = window.setTimeout(reset, 3500);
       } catch {
         if (id !== generation) return;
         panel.hidden = false;

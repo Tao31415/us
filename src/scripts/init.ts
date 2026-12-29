@@ -1,21 +1,21 @@
-import { initAlbumHero, teardownAlbumHero } from './album-hero.js';
-import { initCalendarDialog, teardownCalendarDialog } from './calendar-dialog.js';
-import { initFilter } from './filter.js';
-import { initGalleryModes } from './gallery-mode.js';
-import { initHeader } from './header.js';
-import { initHero, teardownHero } from './hero.js';
-import { initLightbox, teardownLightbox } from './lightbox.js';
-import { initMusicPlayer } from './music-player.js';
-import { initPhotoPreviews } from './photo-preview.js';
-import { randomizeAlbumCovers } from './randomize-album-covers.js';
-import { initScrollRow } from './scroll-row.js';
-import { shuffleAlbumGallery } from './shuffle-album.js';
-import { initTransitions } from './transitions.js';
-import { initVideoCoverRetry } from './video-cover-retry.js';
-import { initVideoShare } from './video-share.js';
+import { initAlbumHero, teardownAlbumHero } from './album-hero.ts';
+import { initCalendarDialog, teardownCalendarDialog } from './calendar-dialog.ts';
+import { initFilter } from './filter.ts';
+import { initGalleryModes } from './gallery-mode.ts';
+import { initHeader } from './header.ts';
+import { initHero, teardownHero } from './hero.ts';
+import { initLightbox, teardownLightbox } from './lightbox.ts';
+import { initMusicPlayer } from './music-player.ts';
+import { initPhotoPreviews } from './photo-preview.ts';
+import { randomizeAlbumCovers } from './randomize-album-covers.ts';
+import { initScrollRow } from './scroll-row.ts';
+import { shuffleAlbumGallery } from './shuffle-album.ts';
+import { initTransitions } from './transitions.ts';
+import { initVideoCoverRetry } from './video-cover-retry.ts';
+import { initVideoShare } from './video-share.ts';
 
 let initialized = false;
-let stopPreviews;
+let stopPreviews: ReturnType<typeof initPhotoPreviews>;
 
 function initAll() {
   // 首次直达会先执行模块，再收到 astro:page-load。重复搬动轮播节点会中断正在进行的淡入。
@@ -40,7 +40,7 @@ function initAll() {
 document.addEventListener('astro:before-swap', () => {
   initialized = false;
   stopPreviews?.();
-  stopPreviews = null;
+  stopPreviews = undefined;
   teardownHero();
   teardownAlbumHero();
   teardownCalendarDialog();
@@ -60,7 +60,7 @@ document.addEventListener(
   'click',
   (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const link = target?.closest('a[data-pswp]');
+    const link = target?.closest<HTMLAnchorElement>('a[data-pswp]');
     if (!link) return;
     initLightbox();
     if (!link.closest('[data-pswp-bound]') || window.pswp) event.preventDefault();

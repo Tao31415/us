@@ -1,49 +1,46 @@
-import { isViewingPhoto } from './lightbox.js';
-import { preloadSlides } from './photo-preview.js';
-import { seededOrder } from './seed-order.js';
+import { readDataList } from '../lib/client-data';
+import { isViewingPhoto } from './lightbox.ts';
+import { preloadSlides } from './photo-preview.ts';
+import { seededOrder } from './seed-order.ts';
 
-let timer;
-let detach = null;
+let timer: ReturnType<typeof setInterval> | undefined;
+let detach: (() => void) | null = null;
 
 export function initHero() {
   clearInterval(timer);
   detach?.();
   detach = null;
 
-  const hero = document.querySelector('.hero');
+  const hero = document.querySelector<HTMLElement>('.hero');
   if (!hero) return;
   hero.classList.add('is-enhanced');
 
-  const slideEls = [...hero.querySelectorAll('.hero-slide')];
-  const dotEls = [...hero.querySelectorAll('.hero-dot')];
+  const slideEls = [...hero.querySelectorAll<HTMLElement>('.hero-slide')];
+  const dotEls = [...hero.querySelectorAll<HTMLButtonElement>('.hero-dot')];
 
   // 由全局种子决定顺序，按稳定 data-index 重排（返回缓存 DOM 时重复执行也得到同一顺序）
-  const slideByIdx = new Map(slideEls.map((el) => [Number(el.dataset.index), el]));
-  const dotByIdx = new Map(dotEls.map((el) => [Number(el.dataset.index), el]));
-  const indices = [...slideByIdx.keys()].sort((a, b) => a - b);
-  const perm = seededOrder('hero', indices);
   const media = slideEls[0]?.parentElement;
-  const indicators = dotEls[0]?.parentElement ?? null;
-  const slides = perm.map((i) => slideByIdx.get(i));
-  const dots = perm.map((i) => dotByIdx.get(i)).filter(Boolean);
-  for (const i of perm) {
-    media?.append(slideByIdx.get(i));
-    if (indicators && dotByIdx.get(i)) indicators.append(dotByIdx.get(i));
-  }
+  const indicators = dotEls[0]?.parentElement;
+  const dotByIdx = new Map(dotEls.map((el) => [el.dataset.index, el]));
+  slideEls.sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+  const slides = seededOrder('hero', slideEls);
+  const dots = slides.map((slide) => dotByIdx.get(slide.dataset.index));
+  for (const slide of slides) media?.append(slide);
+  for (const dot of dots) if (dot) indicators?.append(dot);
 
   if (!slides.length) return;
   const counter = hero.querySelector('[data-current]');
-  const subtitleWrap = hero.querySelector('[data-hero-subtitle]');
+  const subtitleWrap = hero.querySelector<HTMLElement>('[data-hero-subtitle]');
   const subtitle = subtitleWrap?.querySelector('span > span') ?? null;
-  const subtitles = JSON.parse(hero.dataset.subtitles ?? '[]');
+  const subtitles = readDataList(hero.dataset.subtitles, (item) => typeof item === 'string');
   let subtitleIdx = -1;
   const interval = Number(hero.dataset.interval) || 5000;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const pad = (n) => String(n).padStart(2, '0');
+  const pad = (n: number) => String(n).padStart(2, '0');
   let index = 0;
   let hovered = false;
 
-  function show(i, isLoop = false, silent = false) {
+  function show(i: number, isLoop = false, silent = false) {
     index = (i + slides.length) % slides.length;
     preloadSlides(slides, index, !reduced.matches);
     if (isLoop) document.dispatchEvent(new CustomEvent('hero:loop'));
@@ -52,16 +49,14 @@ export function initHero() {
       slide.setAttribute('aria-hidden', n === index ? 'false' : 'true');
     });
     dots.forEach((dot, n) => {
-      dot.classList.toggle('is-active', n === index);
-      dot.setAttribute('aria-current', n === index ? 'true' : 'false');
+      dot?.classList.toggle('is-active', n === index);
+      dot?.setAttribute('aria-current', n === index ? 'true' : 'false');
     });
     if (counter) counter.textContent = pad(index + 1);
-    if (!silent && subtitle && subtitles.length > 1) {
+    if (!silent && subtitleWrap && subtitle && subtitles.length > 1) {
       // 随机换一句，避免连续重复
       let pick = subtitleIdx;
-      if (subtitles.length > 1) {
-        while (pick === subtitleIdx) pick = Math.floor(Math.random() * subtitles.length);
-      }
+      while (pick === subtitleIdx) pick = Math.floor(Math.random() * subtitles.length);
       subtitleIdx = pick;
       subtitle.textContent = subtitles[pick];
       subtitleWrap.classList.remove('is-show');
@@ -70,7 +65,7 @@ export function initHero() {
     }
   }
 
-  function tick() {
+  const tick = () => {
     if (
       hovered ||
       hero.matches(':focus-within') ||
@@ -80,7 +75,7 @@ export function initHero() {
     )
       return;
     if (hero.getBoundingClientRect().bottom > 0) show(index + 1, index + 1 >= slides.length);
-  }
+  };
 
   function restart() {
     clearInterval(timer);
@@ -92,6 +87,7 @@ export function initHero() {
   }
 
   dots.forEach((dot, i) => {
+    if (!dot) return;
     dot.setAttribute('aria-label', `第 ${i + 1} 张背景图`);
     dot.addEventListener('click', () => {
       show(i);
@@ -99,7 +95,7 @@ export function initHero() {
     });
   });
 
-  for (const button of hero.querySelectorAll('[data-hero-step]')) {
+  for (const button of hero.querySelectorAll<HTMLButtonElement>('[data-hero-step]')) {
     button.addEventListener('click', () => {
       show(index + Number(button.dataset.heroStep));
       restart();
@@ -110,9 +106,13 @@ export function initHero() {
   hero.addEventListener('pointerleave', () => (hovered = false));
   document.addEventListener('visibilitychange', onVisibility);
 
-  const onKey = (event) => {
+  const onKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
-    if (event.target !== document.body && !hero.contains(event.target)) return;
+    if (
+      !(event.target instanceof Node) ||
+      (!hero.contains(event.target) && event.target !== document.body)
+    )
+      return;
     if (isViewingPhoto() || document.querySelector('dialog[open]')) return;
     if (hero.getBoundingClientRect().bottom < 0) return;
     show(index + (event.key === 'ArrowRight' ? 1 : -1));
@@ -122,7 +122,7 @@ export function initHero() {
   show(0, false, true);
   restart();
 
-  const copy = hero.querySelector('.hero-copy');
+  const copy = hero.querySelector<HTMLElement>('.hero-copy');
   let ticking = false;
   const onScroll = () => {
     if (ticking || reduced.matches) return;

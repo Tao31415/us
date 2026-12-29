@@ -56,9 +56,9 @@ test('快速部署拒绝非 main 分支和混有代码的工作区，不产生�
     git('checkout', '-qb', 'topic');
     expect(deploy().code).not.toBe(0);
     git('checkout', '-q', 'main');
-    await Bun.write(join(root, 'src/scripts/app.js'), '// fixture');
+    await Bun.write(join(root, 'src/scripts/app.ts'), '// fixture');
     expect(deploy().code).not.toBe(0);
-    git('add', 'src/scripts/app.js');
+    git('add', 'src/scripts/app.ts');
     const before = git('status', '--porcelain');
     expect(deploy().code).not.toBe(0);
     expect(git('rev-parse', 'HEAD')).toBe(initial);

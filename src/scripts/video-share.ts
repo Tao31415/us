@@ -1,19 +1,19 @@
-function absoluteAddress(value) {
+function absoluteAddress(value: string) {
   return new URL(value, location.origin).href;
 }
 
-export function initVideoShare(root = document) {
-  for (const button of root.querySelectorAll('[data-video-share]')) {
+export function initVideoShare(root: ParentNode = document) {
+  for (const button of root.querySelectorAll<HTMLButtonElement>('[data-video-share]')) {
     if (button.dataset.bound) continue;
     button.dataset.bound = '1';
     const body = button.closest('.video-card-body');
-    const input = body?.querySelector('[data-video-share-input]');
+    const input = body?.querySelector<HTMLInputElement>('[data-video-share-input]');
     const status = body?.querySelector('[data-video-share-status]');
-    let timer;
+    let timer: number | undefined;
     let generation = 0;
     const reset = () => {
       generation++;
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       if (input) input.hidden = true;
       if (status) status.textContent = '';
     };
@@ -29,7 +29,7 @@ export function initVideoShare(root = document) {
         await navigator.clipboard.writeText(url);
         if (id !== generation) return;
         if (status) status.textContent = '已复制影像链接';
-        timer = setTimeout(reset, 3500);
+        timer = window.setTimeout(reset, 3500);
       } catch {
         if (id !== generation || !input) return;
         input.hidden = false;

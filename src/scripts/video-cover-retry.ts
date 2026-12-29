@@ -1,15 +1,17 @@
-import { revealPhoto } from './photo-preview.js';
+import { revealPhoto } from './photo-preview.ts';
 
-function retryAddress(raw, count) {
+function retryAddress(raw: string, count: number) {
   const url = new URL(raw, location.href);
   url.searchParams.set('cover-retry', String(count));
   return url.href;
 }
 
-export function initVideoCoverRetry(root = document) {
-  for (const button of root.querySelectorAll('[data-video-cover-retry]')) {
+export function initVideoCoverRetry(root: ParentNode = document) {
+  for (const button of root.querySelectorAll<HTMLButtonElement>('[data-video-cover-retry]')) {
     if (button.dataset.bound) continue;
-    const img = button.closest('.video-card')?.querySelector('img[data-video-cover]');
+    const img = button
+      .closest('.video-card')
+      ?.querySelector<HTMLImageElement>('img[data-video-cover]');
     if (!img) continue;
     button.dataset.bound = '1';
     const ready = () => {

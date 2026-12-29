@@ -1,5 +1,5 @@
 export function initScrollRow() {
-  for (const row of document.querySelectorAll('[data-scroll-row]')) {
+  for (const row of document.querySelectorAll<HTMLElement>('[data-scroll-row]')) {
     if (row.dataset.dragBound) continue;
     row.dataset.dragBound = '1';
 

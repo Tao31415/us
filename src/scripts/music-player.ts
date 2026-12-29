@@ -1,18 +1,32 @@
+import { isRecord } from '../lib/client-data';
+
 /**
  * 音乐播放器：悬浮按钮 + 可折叠面板，支持选曲、播放/暂停、下一首、拖动进度。
  * 状态在视图切换间保持（transition:persist），音频播放不中断。
  */
 const PREF_KEY = 'us:player-prefs';
 
-function readPrefs() {
+interface PlayerPreferences {
+  index?: number;
+  autoplay?: boolean;
+  opened?: boolean;
+}
+
+function readPrefs(): PlayerPreferences {
   try {
-    return JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') ?? {};
+    const saved: unknown = JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}');
+    if (!isRecord(saved)) return {};
+    const prefs: PlayerPreferences = {};
+    if (typeof saved.index === 'number' && Number.isInteger(saved.index)) prefs.index = saved.index;
+    if (typeof saved.autoplay === 'boolean') prefs.autoplay = saved.autoplay;
+    if (typeof saved.opened === 'boolean') prefs.opened = saved.opened;
+    return prefs;
   } catch {
     return {};
   }
 }
 
-function writePrefs(patch) {
+function writePrefs(patch: PlayerPreferences) {
   try {
     localStorage.setItem(PREF_KEY, JSON.stringify({ ...readPrefs(), ...patch }));
   } catch {
@@ -20,33 +34,32 @@ function writePrefs(patch) {
   }
 }
 
-const fmt = (s) => {
+const fmt = (s: number) => {
   if (!Number.isFinite(s) || s < 0) return '0:00';
   const m = Math.floor(s / 60);
   return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 };
 
 export function initMusicPlayer() {
-  const root = document.querySelector('[data-player]');
-  if (!root) return;
-  if (root.dataset.bound === 'true') return;
+  const root = document.querySelector<HTMLElement>('[data-player]');
+  if (!root || root.dataset.bound === 'true') return;
+
+  const toggle = root.querySelector<HTMLButtonElement>('.player-toggle');
+  const panel = root.querySelector<HTMLElement>('.player-panel');
+  const close = root.querySelector<HTMLButtonElement>('.player-close');
+  const audio = root.querySelector<HTMLAudioElement>('[data-audio]');
+  const playBtn = root.querySelector<HTMLButtonElement>('[data-play]');
+  const nextBtn = root.querySelector<HTMLButtonElement>('[data-next]');
+  const nowEl = root.querySelector<HTMLElement>('[data-now]');
+  const timeEl = root.querySelector<HTMLElement>('[data-time]');
+  const progress = root.querySelector<HTMLElement>('[data-progress]');
+  const fill = root.querySelector<HTMLElement>('[data-progress-fill]');
+  const buttons = [...root.querySelectorAll<HTMLButtonElement>('.player-track')];
+  if (!audio || !panel || !toggle) return;
   root.dataset.bound = 'true';
 
-  const toggle = root.querySelector('.player-toggle');
-  const panel = root.querySelector('.player-panel');
-  const close = root.querySelector('.player-close');
-  const audio = root.querySelector('[data-audio]');
-  const playBtn = root.querySelector('[data-play]');
-  const nextBtn = root.querySelector('[data-next]');
-  const nowEl = root.querySelector('[data-now]');
-  const timeEl = root.querySelector('[data-time]');
-  const progress = root.querySelector('[data-progress]');
-  const fill = root.querySelector('[data-progress-fill]');
-  const buttons = [...root.querySelectorAll('.player-track')];
-  if (!audio || !panel || !toggle) return;
-
   // 自动播放被浏览器拦截时的提示气泡（由脚本创建，避免无拦截时页面多出元素）
-  let hint = root.querySelector('[data-hint]');
+  let hint = root.querySelector<HTMLElement>('[data-hint]');
   if (!hint) {
     hint = document.createElement('div');
     hint.className = 'player-hint';
@@ -56,18 +69,18 @@ export function initMusicPlayer() {
     hint.hidden = true;
     root.append(hint);
   }
-  const setHint = (show) => {
+  const setHint = (show: boolean) => {
     hint.hidden = !show;
   };
 
   const prefs = readPrefs();
-  let current = typeof prefs.index === 'number' ? prefs.index : -1;
+  let current = prefs.index ?? -1;
   // 本页以内存记录用户意愿，即使浏览器禁用存储也要尊重手动暂停。
   let autoplayEnabled = prefs.autoplay !== false;
   let wantAutoplay = false;
   let suppressAutoplayPref = false;
 
-  const setOpen = (open) => {
+  const setOpen = (open: boolean) => {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     root.classList.toggle('is-open', open);
@@ -81,7 +94,7 @@ export function initMusicPlayer() {
       b.setAttribute('aria-current', active ? 'true' : 'false');
     });
     const btn = buttons[current];
-    if (btn) nowEl.textContent = btn.dataset.title ?? '';
+    if (btn && nowEl) nowEl.textContent = btn.dataset.title ?? '';
   };
 
   const paintPlayState = () => {
@@ -90,9 +103,9 @@ export function initMusicPlayer() {
     playBtn?.setAttribute('aria-label', playing ? '暂停' : '播放');
   };
 
-  const load = (index, autoplay = true) => {
+  const load = (index: number, autoplay = true) => {
     const btn = buttons[index];
-    if (!btn) return;
+    if (!btn?.dataset.src) return;
     current = index;
     audio.src = btn.dataset.src;
     suppressAutoplayPref = true;
@@ -145,7 +158,7 @@ export function initMusicPlayer() {
   };
 
   toggle.addEventListener('click', () => {
-    setOpen(panel.hidden);
+    setOpen(Boolean(panel.hidden));
     if (!panel.hidden) toggle.focus({ preventScroll: true });
   });
 
@@ -198,7 +211,8 @@ export function initMusicPlayer() {
   audio.addEventListener('timeupdate', paintProgress);
   audio.addEventListener('loadedmetadata', paintProgress);
 
-  const seek = (clientX) => {
+  const seek = (clientX: number) => {
+    if (!progress) return;
     const rect = progress.getBoundingClientRect();
     if (!rect.width || !Number.isFinite(audio.duration)) return;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
@@ -230,7 +244,11 @@ export function initMusicPlayer() {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (e.key === 'Escape' && !panel.hidden && (window.pswp || root.contains(e.target))) {
+      if (
+        e.key === 'Escape' &&
+        !panel.hidden &&
+        (window.pswp || (e.target instanceof Node && root.contains(e.target)))
+      ) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
@@ -243,7 +261,7 @@ export function initMusicPlayer() {
   // 点击面板外部收起
   document.addEventListener('pointerdown', (e) => {
     if (panel.hidden) return;
-    if (root.contains(e.target)) return;
+    if (e.target instanceof Node && root.contains(e.target)) return;
     setOpen(false);
   });
 

@@ -132,15 +132,15 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
 
 - 布局以 `src/styles/global.css` 为准。宽度大于 900px 时首页相册等宽三列，更多卡片换行。900px 及以下保留横滑，首屏使用 `100svh` 最小高度、前后按钮和“浏览相册”入口。切图按钮至少 44px 高，不能与播放器或自动播放提示重叠。检查 320px 窄屏、900px 断点两侧和 915×412 横屏的副标题、按钮命中和首尾循环。提示气泡允许点击穿透，需额外比较控件边界。
 - `src/components/Hero.astro` 的可选 `mobileFocus` 在宽度不超过 900px 时覆盖 `focus`，两者都缺省时居中。占位图和清晰图必须共用焦点。同步保留手填构图，横图限制不变。`.hero-veil` 要在清晰图之上，保留中间区域的原色。
-- 详情页默认在 ≤600px、601–900px、>900px 分别为一、二、三列。日历当日照片默认在 ≤900px 单列，其他宽度双列。单列布局有至少两张网格照片时，使用 `GalleryMode.astro` 与 `src/scripts/gallery-mode.js` 在大图和双列总览之间切换。优先保留最近打开且仍可见的缩略图，尤其要覆盖右栏切回单列。只有带图注的缩略图才加底部渐变。
+- 详情页默认在 ≤600px、601–900px、>900px 分别为一、二、三列。日历当日照片默认在 ≤900px 单列，其他宽度双列。单列布局有至少两张网格照片时，使用 `GalleryMode.astro` 与 `src/scripts/gallery-mode.ts` 在大图和双列总览之间切换。优先保留最近打开且仍可见的缩略图，尤其要覆盖右栏切回单列。只有带图注的缩略图才加底部渐变。
 
 ### 6. 相册顺序、键盘和加载
 
-- `src/scripts/seed-order.js` 与 `shuffle-album.js` 维护会话内顺序。合法的 `?photo=` 优先，其次沿用会话封面，首次优先横图。网格只排除实际初始封面，不能固定隐藏文件列表第一张。保留全部 PhotoSwipe 链接，顺序与轮播一致。轮播切图同步首页封面，避免重排浏览中的网格。
+- `src/scripts/seed-order.ts` 与 `shuffle-album.ts` 维护会话内顺序。合法的 `?photo=` 优先，其次沿用会话封面，首次优先横图。网格只排除实际初始封面，不能固定隐藏文件列表第一张。保留全部 PhotoSwipe 链接，顺序与轮播一致。轮播切图同步首页封面，避免重排浏览中的网格。
 - 详情导航容器允许点击穿透，链接单独响应。首图用原生按钮，照片链接应有可读名称。验证回车打开、Esc 关闭和焦点恢复。首页快捷键不得截获播放器、横滑相册或弹窗中的方向键，随机重排后可读序号应匹配显示序号。
 - 保持首页封面到详情首图的转场、灯箱缩放起点、返回时的横纵滚动位置及播放器连续性。覆盖正常动效与减少动效，单图相册也能看图。
-- `src/scripts/photo-preview.js` 在重排后加载当前图，仅在自动播放时低优先级预取下一张。网格按距离视口 400px 的范围准备预览，清晰图解码后淡入，失败保留占位。详情页不应内联日历，首页首次打开日历时才解析日期索引。
-- 修改相关行为时，优先在 `tests/browser.e2e.ts` 验证真实点击、键盘和往返行为。封面同步、媒体同步、构建产物分别由 `tests/album-cover-sync.test.js`、`tests/images.test.ts`、`tests/assets.test.ts` 覆盖。复现条件见 [布局问题及验证记录](docs/layout-issues.md)。
+- `src/scripts/photo-preview.ts` 在重排后加载当前图，仅在自动播放时低优先级预取下一张。网格按距离视口 400px 的范围准备预览，清晰图解码后淡入，失败保留占位。详情页不应内联日历，首页首次打开日历时才解析日期索引。
+- 修改相关行为时，优先在 `tests/browser.e2e.ts` 验证真实点击、键盘和往返行为。封面同步、媒体同步、构建产物分别由 `tests/album-cover-sync.test.ts`、`tests/images.test.ts`、`tests/assets.test.ts` 覆盖。复现条件见 [布局问题及验证记录](docs/layout-issues.md)。
 
 ### 7. 影像外链与本地封面
 
@@ -165,7 +165,7 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
   或 `ffmpeg` 转 JPEG 再处理）；从 EXIF 读取 hero 与照片拍摄日期写入 manifest；每次全量重建
   `media-manifest.json`，并按实际源目录同步 `src/data/site.json` 的 `hero.slides` 和
   `src/data/albums.json`（保留手填字段，增删图片/相册）。
-- 日历弹窗（`src/components/CalendarDialog.astro` + `src/scripts/calendar-dialog.js`）
+- 日历弹窗（`src/components/CalendarDialog.astro` + `src/scripts/calendar-dialog.ts`）
   按每张照片的 EXIF 拍摄日期分组，直接显示当天的所有照片。
 - `.github/workflows/deploy.yml` 的检查与部署条件见上方“技术栈与验证”。
 

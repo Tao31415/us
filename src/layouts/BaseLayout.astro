@@ -22,7 +22,7 @@ const base = import.meta.env.BASE_URL;
   <head>
     <script>
       // Chromium 在 window 上按注册顺序分派 popstate。日历的同页记录要先于路由处理。
-      import '../scripts/calendar-history.js';
+      import '../scripts/calendar-history.ts';
     </script>
     <ClientRouter />
     <meta charset="utf-8" />
@@ -55,7 +55,7 @@ const base = import.meta.env.BASE_URL;
     </main>
     {showHeader && <CalendarDialog />}
     <script>
-      import '../scripts/init.js';
+      import '../scripts/init.ts';
     </script>
   </body>
 </html>

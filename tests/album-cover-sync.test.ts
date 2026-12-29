@@ -1,18 +1,26 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { initAlbumHero, teardownAlbumHero } from '../src/scripts/album-hero.js';
-import { randomizeAlbumCovers } from '../src/scripts/randomize-album-covers.js';
+import type { AlbumCoverPhoto } from '../src/lib/albums';
+import { initAlbumHero, teardownAlbumHero } from '../src/scripts/album-hero.ts';
+import { randomizeAlbumCovers } from '../src/scripts/randomize-album-covers.ts';
 import {
   getAlbumCover,
   getAlbumOrder,
   seededOrder,
   setAlbumCover,
-} from '../src/scripts/seed-order.js';
-import { shuffleAlbumGallery } from '../src/scripts/shuffle-album.js';
+} from '../src/scripts/seed-order.ts';
+import { shuffleAlbumGallery } from '../src/scripts/shuffle-album.ts';
 
 // 轻量假 DOM：覆盖轮播/封面同步脚本用到的选择器与属性操作
-function parsePart(part) {
+interface SelectorPart {
+  tag: string | null;
+  id: string | null;
+  classes: string[];
+  attrs: { name: string; value?: string }[];
+}
+
+function parsePart(part: string) {
   let rest = part;
-  const info = { tag: null, id: null, classes: [], attrs: [] };
+  const info: SelectorPart = { tag: null, id: null, classes: [], attrs: [] };
   const tagMatch = rest.match(/^[a-zA-Z][\w-]*/);
   if (tagMatch) {
     info.tag = tagMatch[0].toLowerCase();
@@ -33,7 +41,7 @@ function parsePart(part) {
   return info;
 }
 
-function matchesSimple(el, info) {
+function matchesSimple(el: FakeElement, info: SelectorPart) {
   if (info.tag && el.tagName.toLowerCase() !== info.tag) return false;
   if (info.id && el.id !== info.id) return false;
   for (const c of info.classes) if (!el.classes.has(c)) return false;
@@ -44,17 +52,43 @@ function matchesSimple(el, info) {
   return true;
 }
 
+interface ElementOptions {
+  id?: string;
+  classes?: string[];
+  dataset?: Record<string, string>;
+  attrs?: Record<string, string>;
+}
+
+let activeElement: FakeElement | null = null;
+
 class FakeElement {
-  constructor(tag, { id = '', classes = [], dataset = {}, attrs = {} } = {}) {
+  readonly tagName: string;
+  readonly id: string;
+  readonly classes: Set<string>;
+  readonly dataset: Record<string, string>;
+  readonly attrs: Record<string, string>;
+  children: FakeElement[] = [];
+  parentElement: FakeElement | null = null;
+  readonly style = {};
+  readonly classList: Pick<DOMTokenList, 'contains' | 'add' | 'remove' | 'toggle'>;
+  hidden = false;
+  src = '';
+  href = '';
+  textContent = '';
+  width = 0;
+  height = 0;
+  fetchPriority = 'auto';
+  loading = '';
+
+  constructor(
+    tag: string,
+    { id = '', classes = [], dataset = {}, attrs = {} }: ElementOptions = {},
+  ) {
     this.tagName = tag.toUpperCase();
     this.id = id;
     this.classes = new Set(classes);
     this.dataset = { ...dataset };
     this.attrs = { ...attrs };
-    this.children = [];
-    this.parentElement = null;
-    this.listeners = new Map();
-    this.style = {};
     this.classList = {
       contains: (c) => this.classes.has(c),
       add: (c) => this.classes.add(c),
@@ -68,43 +102,43 @@ class FakeElement {
     };
   }
 
-  hasAttribute(name) {
+  hasAttribute(name: string) {
     if (name === 'href') return Boolean(this.href || this.attrs.href);
     if (name === 'src') return Boolean(this.src || this.attrs.src);
     if (name.startsWith('data-')) {
-      const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      const key = name.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
       return Object.hasOwn(this.dataset, key) || Object.hasOwn(this.attrs, name);
     }
     return Object.hasOwn(this.attrs, name);
   }
 
-  getAttribute(name) {
+  getAttribute(name: string): string | null {
     if (name === 'href') return this.href || this.attrs.href || null;
     if (name === 'src') return this.src || this.attrs.src || null;
     if (name.startsWith('data-')) {
-      const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      const key = name.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
       return this.dataset[key] ?? this.attrs[name] ?? null;
     }
     return this.attrs[name] ?? null;
   }
 
-  setAttribute(name, value) {
+  setAttribute(name: string, value: string) {
     if (name === 'href') this.href = String(value);
     else if (name === 'src') this.src = String(value);
     else if (name.startsWith('data-')) {
-      const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      const key = name.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
       this.dataset[key] = String(value);
     } else this.attrs[name] = String(value);
   }
 
-  removeAttribute(name) {
+  removeAttribute(name: string) {
     if (name.startsWith('data-')) {
-      const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      const key = name.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
       delete this.dataset[key];
     } else delete this.attrs[name];
   }
 
-  appendChild(child) {
+  appendChild(child: FakeElement) {
     if (child.parentElement) {
       child.parentElement.children = child.parentElement.children.filter((c) => c !== child);
     }
@@ -114,7 +148,7 @@ class FakeElement {
     return child;
   }
 
-  append(...nodes) {
+  append(...nodes: FakeElement[]) {
     for (const node of nodes) if (node) this.appendChild(node);
   }
 
@@ -125,15 +159,19 @@ class FakeElement {
     return { bottom: 800 };
   }
 
-  matches(selector) {
+  focus() {
+    activeElement = this;
+  }
+
+  matches(selector: string) {
     if (selector === ':focus-within') {
-      for (let el = document.activeElement; el; el = el.parentElement) {
+      for (let el = activeElement; el; el = el.parentElement) {
         if (el === this) return true;
       }
       return false;
     }
     const parts = selector.trim().split(/\s+/);
-    if (!matchesSimple(this, parsePart(parts.at(-1)))) return false;
+    if (!matchesSimple(this, parsePart(parts[parts.length - 1]))) return false;
     let ancestor = this.parentElement;
     for (let i = parts.length - 2; i >= 0; i--) {
       const info = parsePart(parts[i]);
@@ -144,9 +182,9 @@ class FakeElement {
     return true;
   }
 
-  querySelectorAll(selector) {
-    const out = [];
-    const visit = (node) => {
+  querySelectorAll(selector: string) {
+    const out: FakeElement[] = [];
+    const visit = (node: FakeElement) => {
       for (const child of node.children) {
         if (child.matches(selector)) out.push(child);
         visit(child);
@@ -156,12 +194,12 @@ class FakeElement {
     return out;
   }
 
-  querySelector(selector) {
+  querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
 
-  closest(selector) {
-    let el = this;
+  closest(selector: string) {
+    let el: FakeElement | null = this;
     while (el) {
       if (el.matches(selector)) return el;
       el = el.parentElement;
@@ -170,24 +208,21 @@ class FakeElement {
   }
 }
 
-function setupGlobals(root, { search = '' } = {}) {
-  globalThis.document = {
-    hidden: false,
-    querySelector: (selector) => root.querySelector(selector),
-    querySelectorAll: (selector) => root.querySelectorAll(selector),
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  globalThis.location = {
-    origin: 'http://localhost',
-    href: 'http://localhost/us/',
-    search,
-  };
-  globalThis.matchMedia = () => ({ matches: false });
+// 只替换被测路径依赖的浏览器接口。每个测试结束后还原属性（包括原来不存在的属性）。
+const originals = new Map<string, PropertyDescriptor | undefined>();
+function stubGlobal(name: keyof typeof globalThis, value: unknown) {
+  if (!originals.has(name)) originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+}
+
+function setupGlobals(root: FakeElement, { search = '' } = {}) {
+  stubGlobal('document', root);
+  stubGlobal('location', new URL(`http://localhost/us/${search}`));
+  stubGlobal('matchMedia', () => ({ matches: false }));
 }
 
 /** 构建与真实 [slug].astro 一致的详情页 DOM 结构 */
-function buildDetailDom(slug, files, landscape) {
+function buildDetailDom(slug: string, files: string[], landscape: ReadonlySet<string>) {
   const root = new FakeElement('div');
   const gallery = new FakeElement('div', { id: 'album-gallery', dataset: { slug } });
   const hero = new FakeElement('section', {
@@ -228,7 +263,7 @@ function buildDetailDom(slug, files, landscape) {
   return { root, gallery, hero, media, grid, caption, slides, open };
 }
 
-function buildHomeDom(slug, photos) {
+function buildHomeDom(slug: string, photos: AlbumCoverPhoto[]) {
   const root = new FakeElement('div');
   const card = new FakeElement('a', {
     classes: ['album-card'],
@@ -254,13 +289,14 @@ const HOME_PHOTOS = FILES.map((file) => ({
   height: 400,
 }));
 
-const originalSetInterval = globalThis.setInterval;
-const originalClearInterval = globalThis.clearInterval;
-
 afterEach(() => {
   teardownAlbumHero();
-  globalThis.setInterval = originalSetInterval;
-  globalThis.clearInterval = originalClearInterval;
+  activeElement = null;
+  for (const [name, descriptor] of originals) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+  originals.clear();
 });
 
 describe('种子顺序与全局封面', () => {
@@ -274,6 +310,7 @@ describe('种子顺序与全局封面', () => {
   test('初始封面取种子顺序中的第一张横图', () => {
     const order = getAlbumOrder('cover-a', FILES);
     const expected = order.find((file) => LANDSCAPE.has(file));
+    if (!expected) throw new Error('Expected a landscape photo');
     expect(getAlbumCover('cover-a', FILES, LANDSCAPE)).toBe(expected);
   });
 
@@ -309,11 +346,27 @@ describe('详情页封面与顺序', () => {
     expect(
       dom.grid.children.filter((item) => item.hidden).map((item) => item.children[0].dataset.photo),
     ).toEqual(['p3.jpg']);
-    const image = active.querySelector('img[data-large-src]');
+    const image = active?.querySelector('img[data-large-src]');
+    if (!active || !image) throw new Error('Missing active slide or image');
     expect(image.src).toBe(active.dataset.large);
     expect(image.fetchPriority).toBe('high');
     expect(image.loading).toBe('eager');
     expect(dom.caption.textContent).toBe('caption-p3.jpg');
+  });
+
+  test('照片链接与轮播未配对时不修改网格，补齐后可重新排序', () => {
+    const dom = buildDetailDom('detail-incomplete', FILES, LANDSCAPE);
+    setupGlobals(dom.root);
+    const link = dom.grid.children[0].children[0];
+    link.removeAttribute('data-photo');
+    shuffleAlbumGallery();
+    expect(dom.gallery.hasAttribute('data-ordered')).toBe(false);
+    expect(dom.media.children.map((slide) => slide.dataset.photo)).toEqual(FILES);
+    expect(dom.grid.children.some((item) => item.hidden)).toBe(false);
+    link.setAttribute('data-photo', FILES[0]);
+    shuffleAlbumGallery();
+    expect(dom.gallery.dataset.ordered).toBe('1');
+    expect(dom.grid.children.filter((item) => item.hidden)).toHaveLength(1);
   });
 
   test('URL ?photo= 指定的封面优先，并同步到全局封面供返回首页使用', () => {
@@ -330,6 +383,19 @@ describe('详情页封面与顺序', () => {
 });
 
 describe('首页封面与详情轮播同步', () => {
+  test('封面字段损坏时仅跳过当前卡片，其他相册仍能初始化', () => {
+    const invalid = buildHomeDom('home-invalid', HOME_PHOTOS);
+    invalid.card.dataset.photos = '[null]';
+    const valid = buildHomeDom('home-valid', HOME_PHOTOS);
+    invalid.root.appendChild(valid.card);
+    setupGlobals(invalid.root);
+    randomizeAlbumCovers();
+    expect(invalid.card.getAttribute('href')).toBe('/us/albums/home-invalid/');
+    expect(invalid.img.src).toBe('');
+    expect(valid.card.getAttribute('href')).toContain('?photo=');
+    expect(valid.img.src).toContain('-thumb.webp');
+  });
+
   test('首页卡片读取全局封面（竖图也能显示）', () => {
     const dom = buildHomeDom('home-a', HOME_PHOTOS);
     setupGlobals(dom.root);
@@ -361,22 +427,21 @@ describe('首页封面与详情轮播同步', () => {
     shuffleAlbumGallery();
     const order = getAlbumOrder(slug, FILES);
     const activeBefore = detail.slides.find((s) => s.classList.contains('is-active'));
-    const beforeIndex = order.indexOf(activeBefore?.dataset.photo);
+    if (!activeBefore) throw new Error('Missing initial cover');
+    const beforeIndex = order.indexOf(activeBefore.dataset.photo);
+    expect(beforeIndex).toBeGreaterThanOrEqual(0);
     const expectedNext = order[(beforeIndex + 1) % order.length];
 
     // 聚焦首图时保持当前封面，移出后才同步下一张。
-    const intervalFns = [];
-    globalThis.setInterval = (fn) => {
-      intervalFns.push(fn);
-      return intervalFns.length;
-    };
-    globalThis.clearInterval = () => {};
+    const intervalFns: Array<() => void> = [];
+    stubGlobal('setInterval', (fn: () => void) => intervalFns.push(fn));
+    stubGlobal('clearInterval', () => {});
     initAlbumHero();
     expect(intervalFns.length).toBe(1);
-    document.activeElement = detail.open;
+    detail.open.focus();
     intervalFns[0]();
     expect(getAlbumCover(slug, FILES, LANDSCAPE)).toBe(activeBefore.dataset.photo);
-    document.activeElement = detail.grid;
+    detail.grid.focus();
     intervalFns[0]();
 
     expect(getAlbumCover(slug, FILES, LANDSCAPE)).toBe(expectedNext);

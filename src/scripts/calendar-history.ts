@@ -1,25 +1,47 @@
 import { isCalendarDate } from '../lib/calendar';
+import { historyFields, isRecord } from '../lib/client-data';
+
+export interface CalendarState {
+  id: number;
+  month?: string;
+  timeline?: boolean;
+  selected?: string;
+  date?: string;
+  photo?: string;
+}
+
+function readCalendarState(state: unknown): CalendarState | undefined {
+  if (!isRecord(state) || !isRecord(state.usCalendar)) return;
+  const { id, month, date, selected, photo, timeline } = state.usCalendar;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id)) return;
+  if (month !== undefined && (typeof month !== 'string' || !isCalendarDate(`${month}-01`))) return;
+  if (date !== undefined && (!month || (date !== 'undated' && !isCalendarDate(date)))) return;
+  if (selected !== undefined && selected !== 'undated' && !isCalendarDate(selected)) return;
+  if (photo !== undefined && (!date || typeof photo !== 'string')) return;
+  if (timeline !== undefined && typeof timeline !== 'boolean') return;
+  return { id, month, date, selected, photo, timeline };
+}
 
 // BaseLayout 在 ClientRouter 之前只安装一次。没有日历的页面不接管事件。
-let onCalendarPop;
+let onCalendarPop: ((event: PopStateEvent) => void) | null = null;
 window.addEventListener('popstate', (event) => onCalendarPop?.(event), true);
 
 // 首页 → 月历 → 当日 → 灯箱。翻月、切日、灯箱翻图只替换本层。
 // 保存 Astro 的其他状态字段；只接管同一个首页创建的日历记录。
-export function calendarHistory(render) {
+export function calendarHistory(render: (state: CalendarState) => void) {
   const initial = new URL(location.href);
   const requested = initial.searchParams.get('date');
   const requestedPhoto = requested ? initial.searchParams.get('photo') : null;
-  const saved = history.state?.usCalendar;
+  const saved = readCalendarState(history.state);
   const id = saved?.id ?? crypto.getRandomValues(new Uint32Array(1))[0];
   const base = new URL(initial);
   base.searchParams.delete('date');
   if (requested) base.searchParams.delete('photo');
   if (base.hash === '#calendar') base.hash = '';
-  let current = saved ?? { id };
+  let current: CalendarState = saved ?? { id };
   let leaving = false;
 
-  function write(state, replace = false) {
+  function write(state: Omit<CalendarState, 'id'>, replace = false) {
     const url = new URL(base);
     if (state.date) {
       url.hash = '';
@@ -27,8 +49,8 @@ export function calendarHistory(render) {
       if (state.photo != null) url.searchParams.set('photo', state.photo);
       else url.searchParams.delete('photo');
     } else if (state.month) url.hash = '#calendar';
-    current = { id, ...state };
-    const entry = { ...history.state, usCalendar: current };
+    current = { ...state, id };
+    const entry = { ...historyFields(), usCalendar: current };
     if (replace) history.replaceState(entry, '', url);
     else history.pushState(entry, '', url);
   }
@@ -40,8 +62,8 @@ export function calendarHistory(render) {
     history.go(all ? -depth : -1);
   }
 
-  function onPop(event) {
-    const target = event.state?.usCalendar;
+  function onPop(event: PopStateEvent) {
+    const target = readCalendarState(event.state);
     if (target?.id !== id || location.pathname !== base.pathname) return;
     event.stopImmediatePropagation();
     leaving = false;
@@ -54,13 +76,13 @@ export function calendarHistory(render) {
     render(current);
   }
 
-  function open(month) {
+  function open(month: string) {
     write({}, true);
     write({ month });
     render(current);
   }
 
-  function init(latestMonth) {
+  function init(latestMonth: () => string) {
     onCalendarPop = onPop;
     if (saved && (saved.date ?? null) === requested && (saved.photo ?? null) === requestedPhoto) {
       if (saved.month) render(saved);
@@ -85,19 +107,19 @@ export function calendarHistory(render) {
     destroy() {
       onCalendarPop = null;
     },
-    view(timeline) {
+    view(timeline: boolean) {
       write({ month: current.month, timeline, selected: current.selected }, true);
       render(current);
     },
-    setMonth(month, selected) {
+    setMonth(month: string, selected?: string) {
       write({ month, selected }, true);
       render(current);
     },
-    setDate(date) {
+    setDate(date: string) {
       write({ month: date === 'undated' ? current.month : date.slice(0, 7), date }, !!current.date);
       render(current);
     },
-    photo(photo) {
+    photo(photo: string) {
       if (!current.date || leaving || current.photo === photo) return;
       write({ ...current, photo }, current.photo != null);
     },

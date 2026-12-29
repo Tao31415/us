@@ -272,7 +272,7 @@ src/
   layouts/      BaseLayout.astro
   media/covers/ 视频封面（手选图片或 B 站缓存，入库）
   pages/        index.astro、albums/[slug].astro
-  scripts/      hero.js、gallery-mode.js、music-player.js、calendar-dialog.js 等前端脚本
+  scripts/      hero.ts、gallery-mode.ts、music-player.ts、calendar-dialog.ts 等前端脚本
   styles/       global.css、tokens.css、hero-font.css（生成）
 scripts/
   check-hero.ts        hero 横图检查（读 MEDIA_DIR）

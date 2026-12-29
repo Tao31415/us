@@ -1,22 +1,32 @@
+import type PhotoSwipe from 'photoswipe';
+import type { Bounds, PhotoSwipeFiltersMap, PhotoSwipeModule, SlideData } from 'photoswipe';
 import PhotoSwipeLightbox from 'photoswipe/lightbox';
-import { registerPhotoShare } from './calendar-share.js';
-import { revealPhoto } from './photo-preview.js';
+import { registerPhotoShare } from './calendar-share.ts';
+import { revealPhoto } from './photo-preview.ts';
 
-const instances = new Map();
+const galleries = ['#album-gallery', '#day-photos'] as const;
+type GallerySelector = (typeof galleries)[number];
+
+interface HeroOrigin {
+  index: number;
+  image: HTMLImageElement;
+}
+
+const instances = new Map<GallerySelector, PhotoSwipeLightbox>();
 // 后退触发的异步关闭不能再弹出之后前进的记录。
-const cancelledViewers = new WeakSet();
-let heroOrigin = null;
+const cancelledViewers = new WeakSet<PhotoSwipe>();
+let heroOrigin: HeroOrigin | null = null;
 
 // 动态导入 PhotoSwipe 期间也要暂停轮播，否则点选照片和打开照片可能不一致。
 export function isViewingPhoto() {
   return Boolean(
-    globalThis.pswp ||
+    globalThis.window?.pswp ||
       instances.get('#album-gallery')?.shouldOpen ||
       instances.get('#day-photos')?.shouldOpen,
   );
 }
 
-function inViewport(rect) {
+function inViewport(rect: DOMRectReadOnly) {
   return (
     rect.width > 0 &&
     rect.height > 0 &&
@@ -28,7 +38,11 @@ function inViewport(rect) {
 }
 
 // PhotoSwipe 需要整张照片在视口中的坐标，不能直接使用被 object-fit 裁切后的元素宽度。
-function getThumbBounds(bounds, data, index) {
+function getThumbBounds(
+  bounds: Bounds | undefined,
+  data: SlideData,
+  index: number,
+): Bounds | undefined {
   if (!heroOrigin) {
     const thumb = data.element?.querySelector('img');
     return thumb && inViewport(thumb.getBoundingClientRect()) ? bounds : undefined;
@@ -47,22 +61,28 @@ function getThumbBounds(bounds, data, index) {
   };
 }
 
-function createLightbox(gallerySelector) {
-  const gallery = document.querySelector(gallerySelector);
+function createLightbox(gallerySelector: GallerySelector, gallery: HTMLElement) {
+  let generation = 0;
+  async function loadModule(): Promise<PhotoSwipeModule | undefined> {
+    const id = ++generation;
+    try {
+      return await import('photoswipe');
+    } catch {
+      if (id !== generation || !lightbox.shouldOpen) return;
+      lightbox.shouldOpen = false;
+      heroOrigin = null;
+      gallery.dispatchEvent(new Event('lightbox:error'));
+    }
+  }
+
   const lightbox = new PhotoSwipeLightbox({
     gallery: gallerySelector,
     // 日历可以在动态导入期间切日，避免预加载器继续持有上一组节点。
     preloadFirstSlide: gallerySelector !== '#day-photos',
     children: 'a[data-pswp]',
-    pswpModule: () =>
-      import('photoswipe').catch(() => {
-        // PhotoSwipe 等动态模块完成后才检查 shouldOpen。拒绝时也要结束等待，
-        // 否则轮播和键盘会一直认为仍在看图。
-        if (!lightbox.shouldOpen) return;
-        lightbox.shouldOpen = false;
-        heroOrigin = null;
-        gallery.dispatchEvent(new Event('lightbox:error'));
-      }),
+    // PhotoSwipe 5 的类型只描述成功返回。preload 在使用模块前会先检查 shouldOpen，
+    // 取消或失败时不再打开，也不能让其内部的 Promise.all 产生未处理的拒绝。
+    pswpModule: loadModule as () => Promise<PhotoSwipeModule>,
     bgOpacity: 0.94,
     showHideAnimationType: 'zoom',
     showAnimationDuration: 320,
@@ -72,31 +92,37 @@ function createLightbox(gallerySelector) {
   });
 
   lightbox.on('keydown', (event) => {
-    if (event.originalEvent.target.closest?.('[data-player].is-open, .calendar-share input'))
+    const target = event.originalEvent.target;
+    if (target instanceof Element && target.closest('[data-player].is-open, .calendar-share input'))
       event.preventDefault();
   });
 
   if (gallerySelector === '#day-photos') {
-    lightbox.on('uiRegister', () => registerPhotoShare(lightbox.pswp));
+    lightbox.on('uiRegister', () => {
+      if (lightbox.pswp) registerPhotoShare(lightbox.pswp);
+    });
     lightbox.on('change', () => {
+      if (!lightbox.pswp) return;
       gallery.dispatchEvent(
         new CustomEvent('lightbox:change', { detail: lightbox.pswp.currIndex }),
       );
     });
     lightbox.on('close', () => {
-      if (!cancelledViewers.has(lightbox.pswp)) gallery.dispatchEvent(new Event('lightbox:close'));
+      if (lightbox.pswp && !cancelledViewers.has(lightbox.pswp))
+        gallery.dispatchEvent(new Event('lightbox:close'));
     });
     lightbox.on('destroy', () => {
       lightbox.options.dataSource = undefined;
     });
   }
 
-  lightbox.addFilter('thumbBounds', getThumbBounds);
+  // getThumbBounds 允许无缩略图时返回 undefined 并淡出，5.x 的过滤器签名遗漏了这个返回值。
+  lightbox.addFilter('thumbBounds', getThumbBounds as PhotoSwipeFiltersMap['thumbBounds']);
   lightbox.addFilter('placeholderSrc', (src, content) => {
     if (heroOrigin && content.index === heroOrigin.index) {
       const { image } = heroOrigin;
       if (image.naturalWidth) return image.currentSrc || image.src;
-      return image.parentElement.dataset.thumb || src;
+      return image.parentElement?.dataset.thumb || src;
     }
     // 快速打开或连续翻页时，网格可能还没有加载这张缩略图。
     const thumb = content.data.element?.querySelector('img');
@@ -104,13 +130,17 @@ function createLightbox(gallerySelector) {
     return thumb?.dataset.preview || src;
   });
   lightbox.on('contentAppendImage', ({ content }) => {
-    if (content.placeholder?.element instanceof HTMLImageElement) revealPhoto(content.element);
+    if (
+      content.placeholder?.element instanceof HTMLImageElement &&
+      content.element instanceof HTMLImageElement
+    )
+      revealPhoto(content.element);
   });
   lightbox.on('destroy', () => {
     heroOrigin = null;
   });
   lightbox.on('uiRegister', () => {
-    lightbox.pswp.ui.registerElement({
+    lightbox.pswp?.ui?.registerElement({
       name: 'back',
       ariaLabel: '返回相册',
       title: '返回相册',
@@ -126,21 +156,22 @@ function createLightbox(gallerySelector) {
 }
 
 export function initLightbox() {
-  for (const selector of ['#album-gallery', '#day-photos']) {
-    const gallery = document.querySelector(selector);
+  for (const selector of galleries) {
+    const gallery = document.querySelector<HTMLElement>(selector);
     if (!gallery || gallery.dataset.pswpBound) continue;
     gallery.dataset.pswpBound = '1';
-    createLightbox(selector);
+    createLightbox(selector, gallery);
   }
 }
 
-export function waitForLightbox() {
+export function waitForLightbox(): Promise<void> | undefined {
   const pswp = window.pswp;
-  if (pswp?.isDestroying || cancelledViewers.has(pswp)) {
-    return new Promise((resolve) => pswp.on('destroy', resolve));
+  if (!pswp) return;
+  if (pswp.isDestroying || cancelledViewers.has(pswp)) {
+    return new Promise((resolve) => pswp.on('destroy', () => resolve()));
   }
-  if (pswp?.opener.isOpening) {
-    return new Promise((resolve) => pswp.on('openingAnimationEnd', resolve));
+  if (pswp.opener.isOpening) {
+    return new Promise((resolve) => pswp.on('openingAnimationEnd', () => resolve()));
   }
 }
 
@@ -160,7 +191,7 @@ export function cancelDayViewer() {
   } else viewer.close();
 }
 
-export function restoreDayViewer(index) {
+export function restoreDayViewer(index: number) {
   instances.get('#day-photos')?.loadAndOpen(index);
 }
 
@@ -181,7 +212,11 @@ export function teardownLightbox() {
 }
 
 /** 从首屏大图打开照片，共用网格顺序，缩放起点取实际点击的轮播图。 */
-export function openLightboxAt(gallerySelector, index, image) {
+export function openLightboxAt(
+  gallerySelector: GallerySelector,
+  index: number,
+  image: HTMLImageElement | null,
+) {
   initLightbox();
   const lightbox = instances.get(gallerySelector);
   if (!lightbox || !image || isViewingPhoto()) return false;

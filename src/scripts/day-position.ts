@@ -1,22 +1,27 @@
 // 仅在当前页面会话中记住照片标识，不持有已关闭弹窗的 DOM。
-const bookmarks = new Map();
+const bookmarks = new Map<string, string>();
 
-export function trackDayPosition(dialog, grid, date, onPosition) {
+export function trackDayPosition(
+  dialog: HTMLDialogElement,
+  grid: HTMLElement,
+  date: string,
+  onPosition: (index: number) => void,
+) {
   const toolbar = dialog.querySelector('.day-toolbar');
-  const links = [...grid.querySelectorAll('a[data-pswp]')];
-  const key = (link) => link.dataset.photoId || link.getAttribute('href');
+  const links = [...grid.querySelectorAll<HTMLAnchorElement>('a[data-pswp]')];
+  const key = (link: HTMLAnchorElement) => link.dataset.photoId || link.href;
   let index = links.findIndex((link) => key(link) === bookmarks.get(date));
-  let frame;
-  let preferredScroll;
+  let frame: number | undefined;
+  let preferredScroll: number | undefined;
   let width = window.innerWidth;
   let height = window.innerHeight;
   let suspended = false;
   const bounds = () => {
-    const top = toolbar.getBoundingClientRect().bottom;
+    const top = toolbar?.getBoundingClientRect().bottom ?? dialog.getBoundingClientRect().top;
     const bottom = dialog.getBoundingClientRect().bottom;
     return { top, bottom, center: (top + bottom) / 2 };
   };
-  function select(i) {
+  function select(i: number) {
     if (!links[i]) return;
     index = i;
     bookmarks.set(date, key(links[i]));
@@ -42,7 +47,7 @@ export function trackDayPosition(dialog, grid, date, onPosition) {
       for (const y of [center, center + 12, center - 12]) {
         const hit = document
           .elementFromPoint(rect.left + rect.width * x, y)
-          ?.closest('a[data-pswp]');
+          ?.closest<HTMLAnchorElement>('a[data-pswp]');
         if (hit && grid.contains(hit)) {
           if (links[index] !== hit) select(links.indexOf(hit));
           return;
@@ -58,7 +63,7 @@ export function trackDayPosition(dialog, grid, date, onPosition) {
   function schedule() {
     if (frame == null) frame = requestAnimationFrame(update);
   }
-  function restore(i, focus) {
+  function restore(i: number, focus: boolean) {
     const link = links[i];
     if (!link) return;
     suspended = false;
@@ -81,7 +86,7 @@ export function trackDayPosition(dialog, grid, date, onPosition) {
   dialog.addEventListener('scroll', schedule, { passive: true });
   return {
     current: () => index,
-    viewing(i) {
+    viewing(i: number) {
       suspended = true;
       select(i);
     },

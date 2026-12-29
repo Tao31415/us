@@ -81,7 +81,7 @@ async function checkFade(selectors: string[], release: () => void) {
       selectors.every((selector) => {
         const img = document.querySelector(selector);
         if (img) return img.getClientRects().length > 0 && getComputedStyle(img).opacity === '0';
-        const content = (window as ViewerWindow).pswp?.currSlide?.content;
+        const content = window.pswp?.currSlide?.content;
         const preview = content?.placeholder?.element;
         return (
           content?.isDecoding &&
@@ -95,9 +95,7 @@ async function checkFade(selectors: string[], release: () => void) {
   // 每帧取样，避免只检查 CSS 声明或等待固定毫秒数。
   await page.evaluate((selectors) => {
     for (const selector of selectors) {
-      const img =
-        document.querySelector(selector) ??
-        (window as ViewerWindow).pswp?.currSlide?.content.element;
+      const img = document.querySelector(selector) ?? window.pswp?.currSlide?.content.element;
       if (!(img instanceof HTMLImageElement)) throw new Error('缺少待测图片');
       img.addEventListener('transitionend', (event) => {
         if (event.propertyName === 'opacity') img.dataset.fadeDone = '1';
@@ -636,10 +634,8 @@ test('标签筛选只显示匹配的卡片，选择全部恢复列表', async ()
   expect(await cards.allTextContents()).toEqual(['A', 'B']);
 });
 
-type ViewerWindow = Window & { pswp?: import('photoswipe').default };
-
 async function waitForViewer() {
-  await page.waitForFunction(() => (window as ViewerWindow).pswp?.opener.isOpen);
+  await page.waitForFunction(() => window.pswp?.opener.isOpen);
 }
 
 async function waitForTransition() {
@@ -738,7 +734,7 @@ for (const portrait of [false, true]) {
       await hero.click();
       await waitForViewer();
       const bounds = await image.evaluate((img: HTMLImageElement) => {
-        const viewer = (window as ViewerWindow).pswp;
+        const viewer = window.pswp;
         if (!viewer) throw new Error('看图未打开');
         const rect = img.getBoundingClientRect();
         const scale = (getComputedStyle(img).objectFit === 'cover' ? Math.max : Math.min)(
@@ -780,7 +776,7 @@ test.skipIf(!multiPhotoAlbum)('看图时停止轮播，切换照片后没有原�
   await waitForViewer();
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => {
-    const pswp = (window as ViewerWindow).pswp;
+    const pswp = window.pswp;
     return (
       pswp &&
       !pswp.mainScroll.isShifted() &&
@@ -788,9 +784,7 @@ test.skipIf(!multiPhotoAlbum)('看图时停止轮播，切换照片后没有原�
         document.querySelector<HTMLElement>('.detail__hero-slide.is-active')?.dataset.photo
     );
   });
-  expect(
-    await page.evaluate(() => (window as ViewerWindow).pswp?.getThumbBounds()),
-  ).toBeUndefined();
+  expect(await page.evaluate(() => window.pswp?.getThumbBounds())).toBeUndefined();
   const interval = Number(await page.locator('.detail__hero').getAttribute('data-interval'));
   await page.clock.fastForward(interval);
   expect(await initial.getAttribute('data-photo')).toBe(photo);
@@ -816,12 +810,12 @@ for (const early of [true, false]) {
       await page.locator('.detail__hero').click();
     };
     await enter();
-    if (early) await page.waitForFunction(() => (window as ViewerWindow).pswp?.opener.isOpening);
+    if (early) await page.waitForFunction(() => window.pswp?.opener.isOpening);
     else await waitForViewer();
     await page.goBack();
     await page.locator('.hero.is-enhanced').waitFor();
     await waitForTransition();
-    expect(await page.evaluate(() => !!(window as ViewerWindow).pswp)).toBe(false);
+    expect(await page.evaluate(() => !!window.pswp)).toBe(false);
     await enter();
     await waitForViewer();
     await page.keyboard.press('Escape');
@@ -832,7 +826,7 @@ for (const early of [true, false]) {
     await thumb.click();
     await waitForViewer();
     await checkLightbox(src);
-    const origin = await page.evaluate(() => (window as ViewerWindow).pswp?.getThumbBounds());
+    const origin = await page.evaluate(() => window.pswp?.getThumbBounds());
     expect(origin?.y).toBeLessThan(page.viewportSize()?.height ?? 0);
     expect(origin?.w).toBeGreaterThan(0);
   });
@@ -1401,7 +1395,7 @@ test.skipIf(dated.filter((row) => row.date === busiest).length < 8 || !audioMani
     const start = await time();
     await page.locator('[data-progress]').press('ArrowRight');
     expect(await time()).toBeCloseTo(start + 5, 1);
-    expect(await page.evaluate(() => (window as ViewerWindow).pswp?.currIndex)).toBe(0);
+    expect(await page.evaluate(() => window.pswp?.currIndex)).toBe(0);
     await page.keyboard.press('Escape');
     expect(await page.locator('.player-panel').isVisible()).toBe(false);
     expect(await page.locator('.pswp--open').isVisible()).toBe(true);
@@ -1420,7 +1414,7 @@ test.skipIf(dated.filter((row) => row.date === busiest).length < 12 || calendarD
     await waitForViewer();
     for (let i = 2; i <= 7; i++) {
       await page.keyboard.press('ArrowRight');
-      await page.waitForFunction((i) => (window as ViewerWindow).pswp?.currIndex === i, i);
+      await page.waitForFunction((i) => window.pswp?.currIndex === i, i);
     }
     const visible = (i: number) =>
       links.nth(i).evaluate((el) => {
@@ -1676,6 +1670,30 @@ test.skipIf(!dated.length)('日历目录仅按需请求，索引与当日加载�
   expect(requests).toHaveLength(4);
 });
 
+test.skipIf(!dated.length)('日历索引或照片字段损坏时显示重试，恢复后才挂载照片', async () => {
+  await page.route(calendarIndex, (route) => route.fulfill({ json: [{ date: null }] }), {
+    times: 1,
+  });
+  // 保留照片数量，单独检查字段校验。
+  const count = dated.filter((photo) => photo.date === calendarDates.at(-1)).length;
+  await page.route(
+    calendarGroup,
+    (route) => route.fulfill({ json: Array(count).fill({ width: 'bad' }) }),
+    { times: 1 },
+  );
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('#calendar-dialog [data-retry]').click();
+  await page.locator('[data-latest-day]').click();
+  const retry = page.locator('#day-dialog [data-retry]');
+  await retry.waitFor();
+  expect(await page.locator('#day-photos a').count()).toBe(0);
+  await retry.click();
+  await page.locator('#day-photos a').first().waitFor();
+  expect(await page.locator('#day-photos a').count()).toBe(count);
+  expect(await retry.isVisible()).toBe(false);
+});
+
 test.skipIf(calendarDates.length < 2)('日历切日取消慢请求，过期响应不能覆盖当前照片', async () => {
   const gate = Promise.withResolvers<void>();
   await page.route(
@@ -1794,7 +1812,7 @@ test.skipIf(!dated.length)('日历灯箱开场时快速后退再前进，旧关�
   const first = page.locator('#day-photos a').first();
   const src = await first.getAttribute('href');
   await first.click();
-  await page.waitForFunction(() => (window as ViewerWindow).pswp?.opener.isOpening);
+  await page.waitForFunction(() => window.pswp?.opener.isOpening);
   const original = await page.locator('.pswp').elementHandle();
   await page.goBack();
   await page.goForward();

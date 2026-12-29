@@ -1,5 +1,5 @@
 export function initReveal() {
-  const targets = [...document.querySelectorAll('[data-reveal]:not(.is-visible)')];
+  const targets = [...document.querySelectorAll<HTMLElement>('[data-reveal]:not(.is-visible)')];
   if (targets.length === 0) return;
 
   if (!('IntersectionObserver' in window)) {

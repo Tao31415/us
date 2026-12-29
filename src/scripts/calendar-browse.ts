@@ -1,11 +1,13 @@
+import type { CalendarEntry } from '../lib/calendar-data';
+
 // 时间线只使用每个拍摄日的封面和统计信息。
-export function buildTimeline(list, entries) {
+export function buildTimeline(list: HTMLElement, entries: readonly CalendarEntry[]) {
   const nodes = document.createDocumentFragment();
-  let month;
-  let group;
+  let month: string | undefined;
+  let group: HTMLElement | undefined;
   for (const row of entries) {
     const key = row.date.slice(0, 7);
-    if (key !== month) {
+    if (!group || key !== month) {
       month = key;
       group = document.createElement('section');
       const title = document.createElement('h3');
@@ -35,8 +37,12 @@ export function buildTimeline(list, entries) {
 }
 
 // 保留浏览器边缘返回、纵向滚动与双指缩放。真正的水平手势才消费 touchend。
-export function enableCalendarSwipe(surface, step, signal) {
-  let start;
+export function enableCalendarSwipe(
+  surface: HTMLElement,
+  step: (direction: 1 | -1) => void,
+  signal: AbortSignal,
+) {
+  let start: { x: number; y: number } | undefined;
   const passive = { signal, passive: true };
   surface.addEventListener(
     'touchstart',
@@ -46,7 +52,7 @@ export function enableCalendarSwipe(surface, step, signal) {
       if (
         window.pswp ||
         event.touches.length !== 1 ||
-        window.visualViewport?.scale > 1 ||
+        (window.visualViewport?.scale ?? 1) > 1 ||
         touch.clientX < 22 ||
         touch.clientX > window.innerWidth - 22
       )

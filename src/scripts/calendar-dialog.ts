@@ -1,60 +1,148 @@
-import { monthGrid, moveCalendarDate, shiftMonth } from '../lib/calendar';
-import { buildTimeline, enableCalendarSwipe } from './calendar-browse.js';
-import { calendarHistory } from './calendar-history.js';
-import { shareAddress } from './calendar-share.js';
-import { mountDayGrid } from './day-grid.js';
-import { cancelDayViewer, restoreDayViewer, waitForLightbox } from './lightbox.js';
+import { isCalendarDate, monthGrid, moveCalendarDate, shiftMonth } from '../lib/calendar';
+import type { CalendarEntry, DayPhoto } from '../lib/calendar-data';
+import { isRecord } from '../lib/client-data';
+import { buildTimeline, enableCalendarSwipe } from './calendar-browse.ts';
+import { type CalendarState, calendarHistory } from './calendar-history.ts';
+import { shareAddress } from './calendar-share.ts';
+import { mountDayGrid } from './day-grid.ts';
+import { cancelDayViewer, restoreDayViewer, waitForLightbox } from './lightbox.ts';
 
-let teardown = null;
+let teardown: (() => void) | null = null;
 
-export function initCalendarDialog() {
-  teardownCalendarDialog();
+function isCalendarEntry(row: unknown): row is CalendarEntry {
+  return (
+    isRecord(row) &&
+    (row.date === 'undated' || isCalendarDate(row.date)) &&
+    typeof row.count === 'number' &&
+    Number.isSafeInteger(row.count) &&
+    row.count > 0 &&
+    typeof row.thumb === 'string' &&
+    typeof row.album === 'string' &&
+    typeof row.url === 'string'
+  );
+}
 
-  const trigger = document.querySelector('[data-calendar-open]');
-  const calendar = document.getElementById('calendar-dialog');
-  const dialog = document.getElementById('day-dialog');
+function isDayPhoto(row: unknown): row is DayPhoto {
+  if (!isRecord(row)) return false;
+  const text = ['id', 'album', 'href', 'alt', 'caption', 'thumb', 'large', 'placeholder'];
+  const dimensions = [row.width, row.height, row.thumbWidth, row.thumbHeight];
+  return (
+    text.every((key) => typeof row[key] === 'string') &&
+    dimensions.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)
+  );
+}
+
+function calendarElements() {
+  const trigger = document.querySelector<HTMLElement>('[data-calendar-open]');
+  const calendar = document.querySelector<HTMLDialogElement>('#calendar-dialog');
+  const dialog = document.querySelector<HTMLDialogElement>('#day-dialog');
   const backdrop = document.getElementById('day-backdrop');
   const photos = document.getElementById('day-photos');
   if (!trigger || !calendar || !dialog || !backdrop || !photos) return;
 
   const grid = document.getElementById('calendar-days');
-  const timeline = calendar.querySelector('.calendar-timeline');
-  const monthPanel = calendar.querySelector('.calendar-body');
-  const undated = calendar.querySelector('[data-undated]');
-  const latest = calendar.querySelector('[data-latest-day]');
-  let timelineScroll = 0;
-  const picker = calendar.querySelector('[data-month-picker]');
+  const timeline = calendar.querySelector<HTMLElement>('.calendar-timeline');
+  const monthPanel = calendar.querySelector<HTMLElement>('.calendar-body');
+  const undated = calendar.querySelector<HTMLButtonElement>('[data-undated]');
+  const latest = calendar.querySelector<HTMLButtonElement>('[data-latest-day]');
+  const picker = calendar.querySelector<HTMLSelectElement>('[data-month-picker]');
   const title = document.getElementById('calendar-month-title');
   const status = document.getElementById('day-status');
-  const share = document.getElementById('day-share');
-  const background = document.querySelectorAll('body > :is(main, header, .skip-link):not([inert])');
+  const share = document.querySelector<HTMLInputElement>('#day-share');
+  const indexUrl = calendar.dataset.calendarIndex;
+  if (
+    !grid ||
+    !timeline ||
+    !monthPanel ||
+    !undated ||
+    !latest ||
+    !picker ||
+    !title ||
+    !status ||
+    !share ||
+    !indexUrl
+  )
+    return;
+  return {
+    trigger,
+    calendar,
+    dialog,
+    backdrop,
+    photos,
+    grid,
+    timeline,
+    monthPanel,
+    undated,
+    latest,
+    picker,
+    title,
+    status,
+    share,
+    indexUrl,
+  };
+}
+
+export function initCalendarDialog() {
+  teardownCalendarDialog();
+  const elements = calendarElements();
+  if (!elements) return;
+  const {
+    trigger,
+    calendar,
+    dialog,
+    backdrop,
+    photos,
+    grid,
+    timeline,
+    monthPanel,
+    undated,
+    latest,
+    picker,
+    title,
+    status,
+    share,
+    indexUrl,
+  } = elements;
+  const background = document.querySelectorAll<HTMLElement>(
+    'body > :is(main, header, .skip-link):not([inert])',
+  );
   const controller = new AbortController();
-  const listen = (el, type, fn) => el.addEventListener(type, fn, { signal: controller.signal });
+  function listen<K extends keyof HTMLElementEventMap>(
+    el: HTMLElement | null,
+    type: K,
+    fn: (event: HTMLElementEventMap[K]) => void,
+  ) {
+    el?.addEventListener(type, fn, { signal: controller.signal });
+  }
   const navigation = calendarHistory(render);
-  let days;
-  let dates;
-  let months;
+  let timelineScroll = 0;
+  let indexLoaded = false;
+  let days = new Map<string, CalendarEntry>();
+  let dates: string[] = [];
+  let months: string[] = [];
   let month = calendar.dataset.latestMonth ?? new Date().toISOString().slice(0, 7);
-  let activeDate;
-  let position;
-  let request;
-  let retryState;
-  let noticeTimer;
+  let activeDate: string | undefined;
+  let position: ReturnType<typeof mountDayGrid> | undefined;
+  let request: AbortController | undefined;
+  let retryState: CalendarState | undefined;
+  let noticeTimer: number | undefined;
   let renderId = 0;
 
-  function configureIndex(rows) {
+  function configureIndex(rows: CalendarEntry[]) {
+    indexLoaded = true;
     days = new Map(rows.map((row) => [row.date, row]));
     dates = [...days.keys()].filter((d) => d !== 'undated').sort();
     latest.disabled = !dates.length;
-    if (days.has('undated')) {
+    const unmarked = days.get('undated');
+    if (unmarked) {
       undated.hidden = false;
-      undated.textContent = `未标记日期 · ${days.get('undated').count} 张`;
+      undated.textContent = `未标记日期 · ${unmarked.count} 张`;
     }
     months = [...new Set(dates.map((date) => date.slice(0, 7)))];
-    const counts = new Map();
+    const counts = new Map<string, number>();
     for (const date of dates) {
       const key = date.slice(0, 7);
-      counts.set(key, (counts.get(key) ?? 0) + days.get(date).count);
+      counts.set(key, (counts.get(key) ?? 0) + (days.get(date)?.count ?? 0));
     }
     picker.add(new Option('选择有照片的月份', ''));
     picker.options[0].disabled = true;
@@ -68,17 +156,18 @@ export function initCalendarDialog() {
     return month;
   }
 
-  function setJump(button, target) {
+  function setJump(button: HTMLButtonElement | null, target: string | null | undefined) {
+    if (!button) return;
     button.disabled = !target;
     button.dataset.target = target ?? '';
     button.title = target ?? '';
   }
 
-  function browse(state) {
+  function browse(state: CalendarState) {
     const inTimeline = !!state.timeline;
     timeline.hidden = !inTimeline;
     monthPanel.hidden = inTimeline;
-    for (const button of calendar.querySelectorAll('[data-calendar-view]')) {
+    for (const button of calendar.querySelectorAll<HTMLButtonElement>('[data-calendar-view]')) {
       button.setAttribute(
         'aria-pressed',
         String((button.dataset.calendarView === 'timeline') === inTimeline),
@@ -90,18 +179,22 @@ export function initCalendarDialog() {
       if (!timeline.childElementCount) {
         buildTimeline(
           timeline,
-          [...dates].reverse().map((date) => days.get(date)),
+          [...dates]
+            .reverse()
+            .map((date) => days.get(date))
+            .filter((entry) => entry !== undefined),
         );
         if (!dates.length) timeline.textContent = '暂无已标记日期的照片';
       }
       if (!calendar.open) calendar.showModal();
       calendar.scrollTop = timelineScroll;
-      const selected = timeline.querySelector(`[data-date="${state.selected}"]`);
+      const selected = timeline.querySelector<HTMLButtonElement>(`[data-date="${state.selected}"]`);
       if (selected) {
         selected.focus({ preventScroll: true });
         const rect = selected.getBoundingClientRect();
         if (
-          rect.top < calendar.querySelector('.calendar-tools').getBoundingClientRect().bottom ||
+          rect.top <
+            (calendar.querySelector('.calendar-tools')?.getBoundingClientRect().bottom ?? 0) ||
           rect.bottom > calendar.getBoundingClientRect().bottom
         )
           selected.scrollIntoView({ block: 'nearest', behavior: 'instant' });
@@ -110,7 +203,7 @@ export function initCalendarDialog() {
     if (state.selected === 'undated' && !undated.hidden) undated.focus();
   }
 
-  function renderMonth(selected) {
+  function renderMonth(selected?: string | null) {
     const [year, number] = month.split('-');
     title.innerHTML = `${year}<span>/ ${number}</span>`;
     picker.value = months.includes(month) ? month : '';
@@ -124,7 +217,8 @@ export function initCalendarDialog() {
     );
     const { offset, dates: cells } = monthGrid(month);
     const total = cells.reduce((count, key) => count + (days.get(key)?.count ?? 0), 0);
-    document.getElementById('calendar-count').textContent = total ? `共 ${total} 张` : '暂无照片';
+    const countLabel = document.getElementById('calendar-count');
+    if (countLabel) countLabel.textContent = total ? `共 ${total} 张` : '暂无照片';
     grid.replaceChildren();
     for (let i = 0; i < offset; i++) {
       const empty = document.createElement('span');
@@ -134,7 +228,8 @@ export function initCalendarDialog() {
     }
     const tabStop = selected ?? cells.findLast((iso) => days.has(iso)) ?? cells[0];
     for (const iso of cells) {
-      const count = days.get(iso)?.count;
+      const entry = days.get(iso);
+      const count = entry?.count;
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'calendar-day';
@@ -142,13 +237,13 @@ export function initCalendarDialog() {
       button.tabIndex = iso === tabStop ? 0 : -1;
       button.textContent = String(Number(iso.slice(-2)));
       button.setAttribute('aria-label', `${iso}，${count ? `${count} 张照片` : '无照片'}`);
-      if (count) {
+      if (entry && count) {
         button.classList.add('calendar-day--has');
         const preview = document.createElement('img');
         preview.alt = '';
         preview.loading = 'lazy';
         preview.decoding = 'async';
-        preview.src = days.get(iso).thumb;
+        preview.src = entry.thumb;
         button.prepend(preview);
         const badge = document.createElement('small');
         badge.setAttribute('aria-hidden', 'true');
@@ -158,13 +253,13 @@ export function initCalendarDialog() {
       grid.append(button);
     }
     if (!calendar.open) calendar.showModal();
-    if (selected) grid.querySelector(`[data-date="${selected}"]`)?.focus();
+    if (selected) grid.querySelector<HTMLButtonElement>(`[data-date="${selected}"]`)?.focus();
   }
 
-  function notice(text) {
-    clearTimeout(noticeTimer);
+  function notice(text: string) {
+    window.clearTimeout(noticeTimer);
     status.textContent = text;
-    if (text) noticeTimer = setTimeout(() => (status.textContent = ''), 3500);
+    if (text) noticeTimer = window.setTimeout(() => (status.textContent = ''), 3500);
   }
 
   function releaseGrid() {
@@ -175,7 +270,7 @@ export function initCalendarDialog() {
     photos.replaceChildren();
     notice('');
     share.hidden = true;
-    dialog.querySelector('[data-day-album]').removeAttribute('href');
+    dialog.querySelector('[data-day-album]')?.removeAttribute('href');
   }
 
   function closeDay() {
@@ -185,28 +280,41 @@ export function initCalendarDialog() {
     for (const node of background) node.inert = false;
   }
 
-  function setLoadState(root, mode) {
-    const panel = root.querySelector('.calendar-loading');
+  function setLoadState(root: HTMLDialogElement, mode: 'loading' | 'ready' | 'error') {
+    const panel = root.querySelector<HTMLElement>('.calendar-loading');
     const waiting = mode === 'loading';
     root.setAttribute('aria-busy', String(waiting));
-    panel.hidden = mode === 'ready';
-    panel.querySelector('span').textContent =
-      mode === 'ready' ? '' : waiting ? '正在加载…' : '加载失败，请重试';
-    panel.querySelector('button').hidden = waiting;
+    if (panel) {
+      panel.hidden = mode === 'ready';
+      const message = panel.querySelector('span');
+      const retry = panel.querySelector('button');
+      if (message)
+        message.textContent = mode === 'ready' ? '' : waiting ? '正在加载…' : '加载失败，请重试';
+      if (retry) retry.hidden = waiting;
+    }
     if (root === calendar) {
-      calendar.querySelector('.calendar-tabs').hidden = mode !== 'ready';
-      calendar.querySelector('.calendar-shortcuts').hidden = mode !== 'ready';
+      for (const controls of calendar.querySelectorAll<HTMLElement>(
+        '.calendar-tabs, .calendar-shortcuts',
+      ))
+        controls.hidden = mode !== 'ready';
     }
   }
 
-  async function fetchRows(root, url, state, id, count) {
+  async function fetchRows<T>(
+    root: HTMLDialogElement,
+    url: string,
+    state: CalendarState,
+    id: number,
+    isRow: (value: unknown) => value is T,
+    count?: number,
+  ): Promise<T[] | undefined> {
     request = new AbortController();
     setLoadState(root, 'loading');
     try {
       const response = await fetch(url, { signal: request.signal });
       if (!response.ok) throw Error('Calendar response failed');
-      const rows = await response.json();
-      if (!Array.isArray(rows) || (count != null && rows.length !== count))
+      const rows: unknown = await response.json();
+      if (!Array.isArray(rows) || (count != null && rows.length !== count) || !rows.every(isRow))
         throw Error('Invalid calendar data');
       if (id !== renderId || controller.signal.aborted) return;
       setLoadState(root, 'ready');
@@ -221,7 +329,7 @@ export function initCalendarDialog() {
     }
   }
 
-  async function render(state) {
+  async function render(state: CalendarState) {
     request?.abort();
     retryState = undefined;
     const id = ++renderId;
@@ -231,11 +339,11 @@ export function initCalendarDialog() {
       trigger.focus({ preventScroll: true });
       return;
     }
-    if (!days) {
+    if (!indexLoaded) {
       monthPanel.hidden = true;
       timeline.hidden = true;
       if (!calendar.open) calendar.showModal();
-      const rows = await fetchRows(calendar, calendar.dataset.calendarIndex, state, id);
+      const rows = await fetchRows(calendar, indexUrl, state, id, isCalendarEntry);
       if (!rows || id !== renderId || controller.signal.aborted) return;
       configureIndex(rows);
     }
@@ -254,7 +362,10 @@ export function initCalendarDialog() {
       const entry = days.get(state.date);
       const dateKey = state.date;
       const meta = document.getElementById('day-dialog-meta');
-      const date = meta.querySelector('time');
+      const date = meta?.querySelector('time');
+      const progress = meta?.querySelector<HTMLElement>('[data-day-progress]');
+      const album = meta?.querySelector<HTMLAnchorElement>('[data-day-album]');
+      if (!date || !progress || !album) return;
       if (dateKey === 'undated') {
         date.removeAttribute('datetime');
         date.textContent = '未标记日期';
@@ -262,8 +373,6 @@ export function initCalendarDialog() {
         date.dateTime = dateKey;
         date.textContent = dateKey;
       }
-      const progress = meta.querySelector('[data-day-progress]');
-      const album = meta.querySelector('[data-day-album]');
       progress.textContent = entry ? '' : '0 张照片';
       album.hidden = true;
       setJump(
@@ -278,15 +387,17 @@ export function initCalendarDialog() {
       backdrop.hidden = false;
       if (!dialog.open) dialog.show();
       else if (!dialog.contains(document.activeElement))
-        dialog.querySelector('[data-open-calendar]').focus();
+        dialog.querySelector<HTMLButtonElement>('[data-open-calendar]')?.focus();
       dialog.scrollTop = 0;
-      const items = entry ? await fetchRows(dialog, entry.url, state, id, entry.count) : [];
+      const items = entry
+        ? await fetchRows(dialog, entry.url, state, id, isDayPhoto, entry.count)
+        : [];
       if (!items || id !== renderId || controller.signal.aborted) return;
       activeDate = dateKey;
       if (!entry) setLoadState(dialog, 'ready');
       if (!items.length) photos.innerHTML = '<p class="day-empty">这一天没有照片</p>';
       album.hidden = !items.length;
-      const updateProgress = (i) => {
+      const updateProgress = (i: number) => {
         const item = items[i];
         progress.textContent = `${i + 1} / ${items.length}`;
         album.textContent = item.album;
@@ -318,7 +429,7 @@ export function initCalendarDialog() {
 
   async function copyDay() {
     const id = renderId;
-    const date = dialog.querySelector('time').getAttribute('datetime') || 'undated';
+    const date = dialog.querySelector('time')?.getAttribute('datetime') || 'undated';
     const url = shareAddress(date);
     try {
       await navigator.clipboard.writeText(url.href);
@@ -345,28 +456,30 @@ export function initCalendarDialog() {
     navigation.open(currentMonth());
   });
   listen(grid, 'focusin', (event) => {
-    if (!event.target.dataset.date) return;
-    const old = grid.querySelector('button[tabindex="0"]');
+    if (!(event.target instanceof HTMLButtonElement) || !event.target.dataset.date) return;
+    const old = grid.querySelector<HTMLButtonElement>('button[tabindex="0"]');
     if (old) old.tabIndex = -1;
     event.target.tabIndex = 0;
   });
   listen(grid, 'keydown', (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) return;
     const date = event.target.dataset.date;
     if (!date || event.altKey || event.ctrlKey || event.metaKey) return;
     const next = moveCalendarDate(date, event.key);
     if (!next) return;
     event.preventDefault();
-    if (next.startsWith(month)) grid.querySelector(`[data-date="${next}"]`).focus();
+    if (next.startsWith(month))
+      grid.querySelector<HTMLButtonElement>(`[data-date="${next}"]`)?.focus();
     else navigation.setMonth(next.slice(0, 7), next);
   });
   listen(picker, 'change', () => navigation.setMonth(picker.value));
   listen(calendar, 'click', (event) => {
-    const button = event.target.closest('button');
+    const button = event.target instanceof Element ? event.target.closest('button') : null;
     if (button?.dataset.calendarView) {
       if (!timeline.hidden) timelineScroll = calendar.scrollTop;
       calendar.scrollTop = 0;
       navigation.view(button.dataset.calendarView === 'timeline');
-    } else if (button === latest && dates.length) navigation.setDate(dates.at(-1));
+    } else if (button === latest && dates.length) navigation.setDate(dates[dates.length - 1]);
     else if (button === undated) navigation.setDate('undated');
     else if (button?.hasAttribute('data-month-prev')) navigation.setMonth(shiftMonth(month, -1));
     else if (button?.hasAttribute('data-month-next')) navigation.setMonth(shiftMonth(month, 1));
@@ -389,19 +502,23 @@ export function initCalendarDialog() {
     navigation.back();
   });
   listen(dialog, 'click', (event) => {
-    const button = event.target.closest('button');
+    const button = event.target instanceof Element ? event.target.closest('button') : null;
     if (button?.dataset.target) navigation.setDate(button.dataset.target);
     else if (button?.hasAttribute('data-copy-day')) copyDay();
     else if (button?.hasAttribute('data-open-calendar')) navigation.back();
     else if (button?.hasAttribute('data-close-dialog')) navigation.back(true);
   });
   listen(backdrop, 'click', () => navigation.back(true));
-  listen(document, 'keydown', (event) => {
-    if (event.key === 'Escape' && !event.defaultPrevented && dialog.open && !window.pswp) {
-      event.preventDefault();
-      navigation.back(true);
-    }
-  });
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && dialog.open && !window.pswp) {
+        event.preventDefault();
+        navigation.back(true);
+      }
+    },
+    { signal: controller.signal },
+  );
   listen(photos, 'lightbox:change', (event) => {
     position?.viewing(event.detail);
     const id = photos.querySelectorAll('a')[event.detail]?.dataset.photoId;
@@ -420,8 +537,9 @@ export function initCalendarDialog() {
   enableCalendarSwipe(
     photos,
     (step) => {
-      const target = dialog.querySelector(step < 0 ? '[data-day-prev]' : '[data-day-next]').dataset
-        .target;
+      const target = dialog.querySelector<HTMLButtonElement>(
+        step < 0 ? '[data-day-prev]' : '[data-day-next]',
+      )?.dataset.target;
       if (target) navigation.setDate(target);
     },
     controller.signal,

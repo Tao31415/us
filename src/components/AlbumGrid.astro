@@ -1,5 +1,5 @@
 ---
-import { albums } from '../lib/albums';
+import { type AlbumCoverPhoto, albums } from '../lib/albums';
 import { photoMedia } from '../lib/media';
 import site from '../data/site.json';
 import TagFilter from './TagFilter.astro';
@@ -12,16 +12,17 @@ const { overlap = false } = Astro.props;
 const base = import.meta.env.BASE_URL;
 const items = albums.map((album, i) => {
   // 全部照片的媒体信息：封面由全局种子顺序决定，详情页轮播切换后会更新为当前大图
-  const photos = album.photos
-    .map((photo) => ({ photo, media: photoMedia(album.slug, photo.file) }))
-    .filter(({ media }) => Boolean(media?.thumb))
-    .map(({ photo, media }) => ({
+  const photos = album.photos.flatMap<AlbumCoverPhoto>((photo) => {
+    const media = photoMedia(album.slug, photo.file);
+    if (!media?.thumb) return [];
+    return {
       file: photo.file,
-      src: `${base}${media?.thumb}`,
-      placeholder: media?.placeholder ? `${base}${media.placeholder}` : '',
-      width: media?.thumbWidth,
-      height: media?.thumbHeight,
-    }));
+      src: base + media.thumb,
+      placeholder: media.placeholder ? base + media.placeholder : '',
+      width: media.thumbWidth,
+      height: media.thumbHeight,
+    };
+  });
   const fallback = photoMedia(album.slug, album.cover ?? album.photos[0]?.file ?? '');
   return {
     ...album,

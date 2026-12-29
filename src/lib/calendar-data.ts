@@ -7,7 +7,15 @@ function fingerprint(input: string) {
   return createHash('sha256').update(input).digest('hex').slice(0, 16);
 }
 
-type DayPhoto = Omit<PhotoMedia, 'aspect' | 'date'> & {
+export interface CalendarEntry {
+  date: string;
+  count: number;
+  thumb: string;
+  album: string;
+  url: string;
+}
+
+export type DayPhoto = Omit<PhotoMedia, 'aspect' | 'date'> & {
   id: string;
   album: string;
   href: string;
@@ -54,7 +62,7 @@ export function calendarFiles(base: string) {
     files.set(key, body);
     return `${base}calendar/${key}.json`;
   }
-  const rows = [...days.keys()].sort().map((date) => {
+  const rows = [...days.keys()].sort().map<CalendarEntry>((date) => {
     const photos = days.get(date) ?? [];
     return {
       date,

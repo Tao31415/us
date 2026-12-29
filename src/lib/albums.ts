@@ -6,6 +6,14 @@ export interface AlbumPhoto {
   alt?: string;
 }
 
+export interface AlbumCoverPhoto {
+  file: string;
+  src: string;
+  placeholder: string;
+  width: number;
+  height: number;
+}
+
 export interface Album {
   /** 对应 MEDIA_DIR/photos/<slug> 目录名，也是页面 URL：/albums/<slug>/ */
   slug: string;
