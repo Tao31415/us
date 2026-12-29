@@ -140,7 +140,7 @@ bun run build:font "额外文字"
 `make media` 运行 `scripts/optimize-images.ts`（sharp）生成到 `public/media/`：
 
 - hero：1600px / 2800px WebP、32px 模糊占位图
-- 相册：最大宽度 600px 的缩略图、最大宽度 1800px 的大图、24px 模糊占位图
+- 相册：最大宽度 600px 的缩略图、最大宽度 960px 的中间图、最大宽度 1800px 的大图、24px 模糊占位图。中间图缺失时，旧清单仍回退到原有两档
 - 支持 jpg/png/webp/avif/tiff 及 iPhone 的 HEIC/HEIF（sharp 自身不带 HEVC 解码器，
   HEIC 会先用 macOS `sips` 或其它平台的 `ffmpeg` 转成 JPEG 再处理）
 - 清单 `src/data/media-manifest.json` 每次都由源目录全量重建：hero 与每张照片都从 EXIF

@@ -43,12 +43,15 @@ export function calendarFiles(base: string) {
           '/?photo=' +
           encodeURIComponent(photo.file),
         thumb: base + media.thumb,
+        medium: media.medium ? base + media.medium : undefined,
         large: base + media.large,
         placeholder: media.placeholder ? base + media.placeholder : '',
         width: media.width,
         height: media.height,
         thumbWidth: media.thumbWidth,
         thumbHeight: media.thumbHeight,
+        mediumWidth: media.mediumWidth,
+        mediumHeight: media.mediumHeight,
         caption: photo.caption ?? '',
         alt: photo.alt ?? '',
       });

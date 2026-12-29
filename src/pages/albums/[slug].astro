@@ -3,7 +3,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import GalleryMode from '../../components/GalleryMode.astro';
 import VideoGrid from '../../components/VideoGrid.astro';
 import { albums } from '../../lib/albums';
-import { photoMedia } from '../../lib/media';
+import { photoMedia, photoSrcset } from '../../lib/media';
 import site from '../../data/site.json';
 
 const base = import.meta.env.BASE_URL;
@@ -30,10 +30,7 @@ const initialIndex = Math.max(
   photos.findIndex((photo) => photo.file === coverFile),
 );
 
-const srcsetOf = (photo: (typeof photos)[number]) =>
-  photo.thumb && photo.large
-    ? `${base}${photo.thumb} ${photo.thumbWidth}w, ${base}${photo.large} ${photo.width}w`
-    : undefined;
+const srcsetOf = (photo: (typeof photos)[number]) => photoSrcset(base, photo);
 ---
 
 <BaseLayout title={`${album.title} · ${site.title}`} description={album.description || undefined} showHeader={false}>

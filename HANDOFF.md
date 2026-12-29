@@ -1,3 +1,38 @@
+# PhotoSwipe 第四阶段 07 交接（2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+完成第四阶段 07 的 960px 中间图接入，在手机单列和较小总览中按设备像素比选择合适档位，保留 600px 总览、1800px 灯箱、照片顺序、转场与旧清单兼容。**07 的代码、样本测量、构建和双引擎回归已通过，08–10 尚未实施。**
+
+## 2. 已完成改动清单
+
+- `scripts/optimize-images.ts` 新增可选 `medium`、`mediumWidth`、`mediumHeight` 字段，并从仓库外原图独立生成 `-medium.webp`（最大宽度 960px、质量 78），沿用内容哈希、增量复用和陈旧产物清理。
+- `src/lib/media.ts` 扩展 `PhotoMedia`。新增不携带媒体清单的 `src/lib/photo-srcset.ts`，统一生成按宽度排序的候选并在同宽时保留更清晰的后档，`media.ts` 仅重导出给服务端调用者。`src/pages/albums/[slug].astro` 和 `src/scripts/day-grid.ts` 使用该生成器，避免日历客户端捆绑完整媒体清单。`src/lib/calendar-data.ts` 把中间图与尺寸传入当日清单。
+- `tests/images.test.ts` 验证 2,400px 源图生成 960×640，中间图从 480px 源图不放大。`tests/assets.test.ts` 验证三档 `srcset`、旧清单回退和日历字段。
+- `README.md`、`docs/photoswipe-improvements.md` 和本文件记录 07 的实现、样本体积、PSNR、DPR 选择和源目录边界。
+- 当前未提交、未推送、未部署。没有改写入库的 `public/media`、`src/data/media-manifest.json` 或相册配置，因为默认 `MEDIA_DIR` 目前只有 `kl/` 的 21 张原图，若全量运行会触发防清空风险并删除另外 305 张已入库照片。
+
+## 3. 已运行验证与真实结果
+
+- 以 3 张仓库外 HEIC 原图在临时目录生成 600/960/1800px 候选。960px 相对 1800px 分别减少 50.9%、47.2% 和 51.8%，对 960px 无损缩放参考的 PSNR 为 41.18、38.11、40.06 dB。Chromium 临时服务在 390px 单列与 1440px 三列、DPR 1/2/3 均选择 600/960/1800px，灯箱仍使用 1800px。
+- `bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos`、`bun test` 均通过。基础测试 41 项，Astro 检查 70 个文件。
+- `MEDIA_DIR='' bun --bun run test:all` 通过 41 项基础测试、4 页构建、9 项产物检查、113 项 Chromium 测试。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 113 项 WebKit 测试。两引擎各 1,130 个断言，无失败或跳过。
+- 未测试真机 Safari、线上缓存命中和完整原图集。Biome 原有 schema 版本与 `recommended` 弃用提示，以及 Vite 字体路径运行时解析提示仍存在。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 先执行 `git status --short --branch -uall && git log -3 --oneline && git diff --check`，确认 07 的 8 个代码/测试路径和 3 个文档路径仍在工作区，未误改媒体产物。
+2. 进入 08 前阅读第四阶段方案中“精简长相册节点”，以及 `src/scripts/album-hero.ts`、`src/scripts/init.ts`、`src/scripts/photo-preview.ts`、`src/scripts/gallery-mode.ts` 和 `tests/browser.e2e.ts`。先用浏览器测量 245 张相册当前节点数、首屏请求、长任务与内存，再设计只维护当前/前后轮播节点的方案，必须保留完整灯箱链接和随机顺序。
+3. 若要把 07 的中间图真正发布，先补齐与 `albums.json` 对应的全部原图源，再运行 `make media` 并比较清单、产物增量和双引擎回归。不能用现有 1800px WebP 作为原图输入，也不能在源目录不完整时运行全量媒体处理。
+
+## 5. 关键约束与已排雷结论
+
+- 继续使用 Bun、Biome、Astro strict 和 `/us/`。不触碰仓库外源素材，不手改媒体清单，不走 `make deploy`。07 仅生成临时候选，没有写入正式媒体产物。
+- `medium`、尺寸字段均为可选，旧清单通过 `photoSrcset` 回退到 thumb/large。相同宽度时后出现的更清晰档位覆盖前者，避免小源图产生重复候选。灯箱链接保持 large，不能把中间图用于 PhotoSwipe 原图。
+- 默认 `MEDIA_DIR` 只含 21 张 `kl` 原图，而正式清单有 326 张照片。全量 `make media` 会按防清空保护中止或清理缺失照片，必须先确认完整源目录。
+
+---
+
 # PhotoSwipe 第三阶段交接（2026-12-29）
 
 ## 1. 当前总目标与验收标准

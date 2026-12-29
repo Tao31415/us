@@ -5,7 +5,7 @@ import audio from '../src/data/audio-manifest.json';
 import site from '../src/data/site.json';
 import videoManifest from '../src/data/video-manifest.json';
 import { albums } from '../src/lib/albums';
-import { heroMedia, photoMedia } from '../src/lib/media';
+import { heroMedia, photoMedia, photoSrcset } from '../src/lib/media';
 import { resolveVideos, withCovers } from '../src/lib/videos';
 
 const root = join(import.meta.dir, '..', process.env.TEST_DIST === '1' ? 'dist' : 'public');
@@ -136,6 +136,37 @@ test('每条视频均有封面，预览与各档尺寸对应，构建页面引�
   }
 });
 
+test('照片 srcset 按宽度包含中间档，旧清单和小图尺寸可安全回退', () => {
+  expect(
+    photoSrcset('/us/', {
+      thumb: 'media/thumb.webp',
+      thumbWidth: 600,
+      medium: 'media/medium.webp',
+      mediumWidth: 960,
+      large: 'media/large.webp',
+      width: 1800,
+    }),
+  ).toBe('/us/media/thumb.webp 600w, /us/media/medium.webp 960w, /us/media/large.webp 1800w');
+  expect(
+    photoSrcset('', {
+      thumb: 'thumb.webp',
+      thumbWidth: 400,
+      medium: 'medium.webp',
+      mediumWidth: 400,
+      large: 'large.webp',
+      width: 400,
+    }),
+  ).toBe('large.webp 400w');
+  expect(
+    photoSrcset('/us/', {
+      thumb: 'media/thumb.webp',
+      thumbWidth: 600,
+      large: 'media/large.webp',
+      width: 1800,
+    }),
+  ).toBe('/us/media/thumb.webp 600w, /us/media/large.webp 1800w');
+});
+
 test('相册、封面和照片引用有效，每张 WebP 的尺寸与清单一致', async () => {
   expect(new Set(albums.map((a) => a.slug)).size).toBe(albums.length);
   for (const album of albums) {
@@ -147,6 +178,11 @@ test('相册、封面和照片引用有效，每张 WebP 的尺寸与清单一�
       const m = photoMedia(album.slug, file);
       if (!m) throw new Error('相册照片未登记在清单中');
       await checkWebp(m.thumb, m.thumbWidth, m.thumbHeight);
+      if (m.medium) {
+        await checkWebp(m.medium, m.mediumWidth, m.mediumHeight);
+        expect(m.mediumWidth).toBeGreaterThanOrEqual(m.thumbWidth);
+        expect(m.mediumWidth).toBeLessThanOrEqual(m.width);
+      }
       await checkWebp(m.large, m.width, m.height);
       await checkWebp(m.placeholder);
       if (m.date) expect(new Date(m.date).toISOString().slice(0, 10)).toBe(m.date);
@@ -266,6 +302,9 @@ if (process.env.TEST_DIST === '1') {
         expect(item.large === `/us/${media?.large}` && item.thumb === `/us/${media?.thumb}`).toBe(
           true,
         );
+        expect(item.medium).toBe(media?.medium ? `/us/${media.medium}` : undefined);
+        expect(item.mediumWidth).toBe(media?.mediumWidth);
+        expect(item.mediumHeight).toBe(media?.mediumHeight);
       }
     }
   });

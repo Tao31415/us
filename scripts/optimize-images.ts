@@ -33,12 +33,16 @@ interface HeroEntry {
 
 interface PhotoEntry {
   thumb: string;
+  /** 适合手机单列的中等尺寸，旧清单可能没有 */
+  medium?: string;
   large: string;
   placeholder: string;
   width: number;
   height: number;
   thumbWidth: number;
   thumbHeight: number;
+  mediumWidth?: number;
+  mediumHeight?: number;
   aspect: number;
   /** EXIF 拍摄日期 YYYY-MM-DD（日历按这个分组） */
   date?: string;
@@ -552,7 +556,8 @@ if (heroNames.length > 0 && heroCandidates.length === 0) {
   process.exit(1);
 }
 
-// Album photos -> 600px thumb + 1800px large + 24px blurred placeholder, content-hash named
+// Album photos -> 600px thumb + 960px medium + 1800px large + 24px blurred placeholder,
+// content-hash named. The medium file is encoded from the external original, never from large.
 const photosDir = path.join(mediaRoot, 'photos');
 let albumSlugs: string[] = [];
 try {
@@ -579,6 +584,7 @@ for (const slug of albumSlugs) {
     const loadInput = inputLoader(src, bytes);
     const hashPrefix = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
     const thumbOut = path.join(outRoot, 'photos', slug, `${hashPrefix}-thumb.webp`);
+    const mediumOut = path.join(outRoot, 'photos', slug, `${hashPrefix}-medium.webp`);
     const largeOut = path.join(outRoot, 'photos', slug, `${hashPrefix}-large.webp`);
     const placeholderOut = path.join(outRoot, 'photos', slug, `${hashPrefix}-lqip.webp`);
     const thumbMeta = await ensureOutput(thumbOut, loadInput, (input) =>
@@ -586,6 +592,12 @@ for (const slug of albumSlugs) {
         .rotate()
         .resize({ width: 600, withoutEnlargement: true })
         .webp({ quality: 80 }),
+    );
+    const mediumMeta = await ensureOutput(mediumOut, loadInput, (input) =>
+      sharp(input, { failOn: 'none' })
+        .rotate()
+        .resize({ width: 960, withoutEnlargement: true })
+        .webp({ quality: 78 }),
     );
     const largeMeta = await ensureOutput(largeOut, loadInput, (input) =>
       sharp(input, { failOn: 'none' })
@@ -605,12 +617,15 @@ for (const slug of albumSlugs) {
     const date = exifDate(exif.exif);
     manifest.photos[slug][name] = {
       thumb: `media/photos/${slug}/${hashPrefix}-thumb.webp`,
+      medium: `media/photos/${slug}/${hashPrefix}-medium.webp`,
       large: `media/photos/${slug}/${hashPrefix}-large.webp`,
       placeholder: `media/photos/${slug}/${hashPrefix}-lqip.webp`,
       width: largeMeta.width,
       height: largeMeta.height,
       thumbWidth: thumbMeta.width,
       thumbHeight: thumbMeta.height,
+      mediumWidth: mediumMeta.width,
+      mediumHeight: mediumMeta.height,
       aspect: largeMeta.width / largeMeta.height,
       ...(date ? { date } : {}),
     };

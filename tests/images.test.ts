@@ -63,6 +63,24 @@ test('源目录只剩竖图或方图时，生成脚本在改写配置或删除�
     }
   }));
 
+test('中间档从源图直接生成并在源图不足 960px 时不放大', () =>
+  withWorkspace(async (dir) => {
+    await mkdir(join(dir, 'src/data'), { recursive: true });
+    await Bun.write(join(dir, 'src/data/site.json'), JSON.stringify({ hero: { slides: [] } }));
+    await Bun.write(join(dir, 'src/data/albums.json'), JSON.stringify({ albums: [] }));
+    await photo(dir, 'hero/first.jpg', 1200, 800);
+    await photo(dir, 'photos/demo/wide.jpg', 2400, 1600);
+    await photo(dir, 'photos/demo/small.jpg', 480, 320);
+    expect(media(dir).code).toBe(0);
+    const manifest = await Bun.file(join(dir, 'src/data/media-manifest.json')).json();
+    const wide = manifest.photos.demo['wide.jpg'];
+    const small = manifest.photos.demo['small.jpg'];
+    expect(wide).toMatchObject({ mediumWidth: 960, mediumHeight: 640, width: 1800, height: 1200 });
+    expect(small).toMatchObject({ mediumWidth: 480, mediumHeight: 320, width: 480, height: 320 });
+    expect(wide.medium).toContain('-medium.webp');
+    expect(await Bun.file(join(dir, 'public', wide.medium)).exists()).toBe(true);
+  }));
+
 test('按 EXIF 显示方向校验横图，按拍摄日期追加新图并保留已有顺序与手填字段', () =>
   withWorkspace(async (dir) => {
     await setup(dir);
@@ -83,6 +101,14 @@ test('按 EXIF 显示方向校验横图，按拍摄日期追加新图并保留�
       width: 96,
       height: 64,
     });
+    expect(manifest.photos.demo['photo.jpg']).toMatchObject({
+      medium: expect.stringContaining('-medium.webp'),
+      mediumWidth: 96,
+      mediumHeight: 64,
+    });
+    expect(
+      await Bun.file(join(dir, 'public', manifest.photos.demo['photo.jpg'].medium)).exists(),
+    ).toBe(true);
     expect(media(dir, 'check-hero.ts').code).toBe(0);
     await photo(dir, 'hero/first.jpg', 96, 64, 6);
     const invalid = media(dir, 'check-hero.ts');
@@ -121,6 +147,8 @@ test('相册增删同步保留标题、图注和顺序，清理废弃图片，�
     await Bun.write(list, JSON.stringify(initial));
     const obsolete = join(dir, 'public/media/photos/demo/obsolete.webp');
     await Bun.write(obsolete, 'stale');
+    const obsoleteMedium = join(dir, 'public/media/photos/demo/obsolete-medium.webp');
+    await Bun.write(obsoleteMedium, 'stale');
     await photo(dir, 'photos/demo/added.jpg', 48, 72, 1, '2024:02:29');
     await photo(dir, 'photos/abc/another.jpg');
     expect(media(dir).code).toBe(0);
@@ -135,6 +163,7 @@ test('相册增删同步保留标题、图注和顺序，清理废弃图片，�
     });
     expect(JSON.parse(metadata).photos.demo['added.jpg'].date).toBe('2024-02-29');
     expect(await Bun.file(obsolete).exists()).toBe(false);
+    expect(await Bun.file(obsoleteMedium).exists()).toBe(false);
     expect(media(dir).code).toBe(0);
     expect(await Bun.file(list).text()).toBe(saved);
     expect(await Bun.file(manifest).text()).toBe(metadata);

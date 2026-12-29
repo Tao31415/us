@@ -14,12 +14,16 @@ export type HeroMedia = {
 
 export type PhotoMedia = {
   thumb: string;
+  /** 适合手机单列的中等尺寸，旧清单可能没有 */
+  medium?: string;
   large: string;
   placeholder: string;
   width: number;
   height: number;
   thumbWidth: number;
   thumbHeight: number;
+  mediumWidth?: number;
+  mediumHeight?: number;
   aspect: number;
   /** EXIF 拍摄日期 YYYY-MM-DD */
   date?: string;
@@ -34,3 +38,6 @@ const manifest = manifestJson as unknown as {
 export const heroMedia = (key: string): HeroMedia | undefined => manifest.hero[key];
 export const photoMedia = (slug: string, file: string): PhotoMedia | undefined =>
   manifest.photos[slug]?.[file];
+
+// Re-export for server-side callers that already import media metadata.
+export { photoSrcset } from './photo-srcset';

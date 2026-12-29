@@ -1,4 +1,5 @@
 import type { DayPhoto } from '../lib/calendar-data';
+import { photoSrcset } from '../lib/photo-srcset';
 import { trackDayPosition } from './day-position.ts';
 import { photoPreviewObserver } from './photo-preview.ts';
 
@@ -31,7 +32,7 @@ function createEntry(photo: DayPhoto, date: string, index: number, total: number
 function renderImage({ figure, link }: ReturnType<typeof createEntry>, photo: DayPhoto) {
   const img = new Image(photo.thumbWidth, photo.thumbHeight);
   img.dataset.src = photo.thumb;
-  img.dataset.srcset = `${photo.thumb} ${photo.thumbWidth}w, ${photo.large} ${photo.width}w`;
+  img.dataset.srcset = photoSrcset('', photo) ?? '';
   img.sizes = 'auto, (max-width: 900px) 100vw, 50vw';
   img.style.aspectRatio = link.style.aspectRatio;
   img.loading = 'lazy';

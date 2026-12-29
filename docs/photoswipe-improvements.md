@@ -140,10 +140,18 @@
 
 ### 07 试验 960px 中间档
 
-[图片预处理](../scripts/optimize-images.ts) 当前生成 24px 占位、600px 缩略和 1800px 大图。建议先在临时目录用外部原图生成 960px 候选，避免放大小图。比较 600px 总览、960px 手机单列、1800px 灯箱的实际效果。
+[图片预处理](../scripts/optimize-images.ts) 现在生成 24px 占位、600px 缩略、960px 中间图和 1800px 大图。中间图与其它档位都从 `MEDIA_DIR` 的原图独立生成，避免放大小图或二次编码大图。相册模板和当日网格通过不携带完整媒体清单的统一 `photoSrcset` 生成器接入中间图，灯箱链接继续指向 1800px 大图。旧清单没有中间图时，字段和 `srcset` 自动回退到原有两档。
 
-- [ ] 同步 [媒体类型](../src/lib/media.ts)、[相册模板](../src/pages/albums/%5Bslug%5D.astro)、[日历数据](../src/lib/calendar-data.ts) 和 [当日网格](../src/scripts/day-grid.ts) 的候选与尺寸。兼容缺少新档位的旧清单，检查增量生成和旧产物清理。
-- [ ] 同样的照片、视口和缓存条件下，比较 DPR 1/2/3 的 `currentSrc`、请求字节、画质、放大清晰度及新增存储。验证单列、总览和灯箱。不把候选宽度当成浏览器必选结果。
+- [x] 同步 [媒体类型](../src/lib/media.ts)、[相册模板](../src/pages/albums/%5Bslug%5D.astro)、[日历数据](../src/lib/calendar-data.ts) 和 [当日网格](../src/scripts/day-grid.ts) 的候选与尺寸。兼容缺少新档位的旧清单，媒体脚本增量生成 `-medium.webp`，陈旧中间产物随正常清理流程删除。合成原图测试覆盖了 2,400px 源图生成 960×640，以及 480px 源图不放大的回退。
+- [x] 用仓库外的 3 张 HEIC 原图在临时目录生成候选，未把现有 WebP 当作原图输入。样本的 600/960/1800px 体积分别为 10.9/19.2/39.1 KiB、82.8/144.4/273.5 KiB、32.8/58.9/122.3 KiB。960px 相对 1800px 分别减少 50.9%、47.2% 和 51.8%，三张样本相对 960px 无损缩放参考的 PSNR 为 41.18、38.11、40.06 dB。390px 单列和 1440px 三列总览在 DPR 1/2/3 都分别选择 600/960/1800px，灯箱仍直接加载 1800px。请求字节按上述 WebP 文件大小计，正式投产前仍需在完整原图集上复测画质和仓库增量。
+
+### 07 本地验收（2026-12-29）
+
+基于 `a40c60b` 工作区。新增字段为可选项，不改写当前入库清单，因为默认照片源目前只有 `kl/` 的 21 张原图，无法安全重建另外 305 张已入库照片。候选生成和浏览器选择使用临时目录完成，未写入 `public/media`。
+
+- `bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos` 通过。Astro 检查 70 个文件，0 错误、警告和提示。
+- `bun test` 通过 41 项，`MEDIA_DIR='' bun --bun run test:all` 通过 41 项基础测试、4 页构建、9 项产物检查和 113 项 Chromium 浏览器测试。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 113 项 WebKit 浏览器测试。两引擎各 1,130 个断言，无失败或跳过。
+- 额外用 Chromium 临时服务在 390px 单列、1440px 三列和 DPR 1/2/3 下观察 `currentSrc`，各样本均按 600/960/1800px 选择。未测试真机 Safari、线上缓存命中和完整原图集。Biome 原有 schema 版本与 `recommended` 弃用提示，以及 Vite 字体路径运行时解析提示仍存在。
 
 ### 08 精简长相册节点
 
