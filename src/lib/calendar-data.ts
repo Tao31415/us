@@ -50,7 +50,7 @@ export function calendarFiles(base: string) {
         thumbWidth: media.thumbWidth,
         thumbHeight: media.thumbHeight,
         caption: photo.caption ?? '',
-        alt: photo.alt ?? photo.caption ?? '',
+        alt: photo.alt ?? '',
       });
       days.set(date, group);
     }

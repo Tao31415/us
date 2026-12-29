@@ -625,7 +625,7 @@ html.font-pending .detail__title {
   color: var(--ink);
 }
 
-html:has(:is(.calendar-dialog, .day-dialog)[open]) {
+html:has(:is(.calendar-dialog, .day-dialog)[open], .pswp--open) {
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -1840,6 +1840,49 @@ html[data-astro-transition="next"]::view-transition-new(root) {
 }
 
 /* ------------------------------------------------------------------ photoswipe */
+.lightbox-notice {
+  position: fixed;
+  z-index: 1000;
+  bottom: calc(116px + var(--viewer-safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 18px;
+  border: 1px solid var(--modal-line);
+  border-radius: 18px;
+  background: var(--ink);
+  color: var(--cream);
+  font: 14px / 1.45 var(--font-sans);
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.2);
+}
+.lightbox-notice button,
+#day-status button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--cream);
+  font: inherit;
+  cursor: pointer;
+}
+.lightbox-notice [aria-label="关闭提示"] {
+  margin-left: -8px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 22px;
+}
+#day-status button {
+  margin-left: 10px;
+}
+
 /* 占位图在下层，只有上面的照片解码后淡入，不改变构图或缩放动画。 */
 .pswp img.pswp__img:not(.pswp__img--placeholder) {
   transition: opacity 0.28s ease;
@@ -1867,71 +1910,238 @@ img.is-loading {
   opacity: 0;
   transition: none;
 }
-/* 看图 UI 始终可见：不依赖 PhotoSwipe 的 pswp--ui-visible 时机，
-   避免首次缩放动画被打断时按钮完全不显示 */
+:root {
+  --viewer-gap: clamp(8px, 2vw, 20px);
+  --viewer-safe-top: env(safe-area-inset-top, 0px);
+  --viewer-safe-right: env(safe-area-inset-right, 0px);
+  --viewer-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --viewer-safe-left: env(safe-area-inset-left, 0px);
+}
+.pswp {
+  --viewer-glass: rgba(26, 23, 34, 0.72);
+  /* 两侧各让出一个 44px 按钮和 12px 间隙。 */
+  --viewer-inner-width: calc(
+    100% -
+    var(--viewer-safe-left) -
+    var(--viewer-safe-right) -
+    2 *
+    (var(--viewer-gap) + 56px)
+  );
+}
+.pswp .pswp__img {
+  cursor: pointer;
+}
+.pswp--zoomed-in .pswp__img {
+  cursor: grab;
+}
+.pswp--zoomed-in .pswp__img:active {
+  cursor: grabbing;
+}
+
+/* 顶栏子按钮有独立的 pointer-events。收起时 inert 立即移除命中和焦点，
+   visibility 在淡出后隐藏控件，避免 PhotoSwipe 默认的微弱残影。 */
 .pswp .pswp__hide-on-close {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-  animation: pswp-ui-in 0.25s var(--ease-out) both;
-}
-.pswp:not(.pswp--open) .pswp__hide-on-close {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  animation: none;
+  transition:
+    opacity 180ms ease,
+    visibility 0s 180ms;
 }
-@keyframes pswp-ui-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.pswp.pswp--ui-visible .pswp__hide-on-close {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.pswp .pswp__top-bar {
+  height: auto;
+  align-items: center;
+  gap: 6px;
+  padding: calc(8px + var(--viewer-safe-top)) calc(var(--viewer-gap) + var(--viewer-safe-right)) 8px
+    calc(var(--viewer-gap) + var(--viewer-safe-left));
+}
+.pswp .pswp__top-bar > :not(button),
+.pswp.pswp--ui-visible .pswp__caption {
+  pointer-events: none;
+}
+.pswp .pswp__top-bar .pswp__button,
+.pswp .pswp__button--arrow {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  background: var(--viewer-glass);
+  border: 1px solid var(--modal-line);
+  border-radius: 50%;
+  font: 14px var(--font-sans);
+  color: var(--cream);
 }
 .pswp .pswp__top-bar .pswp__button {
   opacity: 1;
 }
 .pswp .pswp__top-bar .pswp__button--back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   width: auto;
-  height: 38px;
-  margin: 11px auto 0 6px;
-  padding: 0 16px;
-  border: 1px solid rgba(245, 239, 230, 0.24);
-  border-radius: 999px;
-  background: rgba(26, 23, 34, 0.55);
-  color: var(--cream);
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  opacity: 0.92;
-  transition:
-    background-color 0.25s ease,
-    color 0.25s ease,
-    opacity 0.25s ease;
+  padding: 0 14px;
+  border-radius: 24px;
+  white-space: nowrap;
 }
-.pswp .pswp__top-bar .pswp__button--back:hover {
-  background: var(--cream);
-  color: var(--ink);
+.pswp__button--back > span:first-child {
+  font-size: 18px;
+}
+.pswp .pswp__counter {
+  display: block;
+  margin: 0 auto 0 0;
+  height: auto;
+  padding: 0 10px;
+  border-radius: 16px;
+  background: var(--viewer-glass);
+  color: var(--cream);
+  font: 13px / 30px var(--mono);
+  text-shadow: none;
+  white-space: nowrap;
   opacity: 1;
 }
-.pswp .pswp__top-bar .pswp__button--close {
-  margin-right: 8px;
+.pswp .pswp__preloader {
+  width: 36px;
+  height: 44px;
+  margin: 0;
 }
-
-.pswp .pswp__top-bar .pswp__button--copy-photo {
-  width: 48px;
-  color: white;
-  font: 13px var(--font-sans);
+.pswp .pswp__icn {
+  inset: 0;
+  margin: auto;
+}
+.pswp .pswp__button--arrow {
+  margin-top: -22px;
+}
+.pswp .pswp__button--arrow--prev {
+  left: calc(var(--viewer-safe-left) + var(--viewer-gap));
+}
+.pswp .pswp__button--arrow--next {
+  right: calc(var(--viewer-safe-right) + var(--viewer-gap));
+}
+.pswp .pswp__button--arrow .pswp__icn {
+  width: 36px;
+  height: 36px;
+  margin: auto;
+  left: 10px;
+}
+.pswp .pswp__button--arrow--next .pswp__icn {
+  left: auto;
+  right: 10px;
+}
+@media (hover: hover) {
+  .pswp .pswp__top-bar .pswp__button:hover,
+  .pswp .pswp__button--arrow:hover {
+    background: var(--ink);
+    border-color: var(--cream);
+  }
+}
+.pswp button:focus-visible,
+.pswp input:focus-visible,
+.pswp__info:focus-visible,
+.pswp__info a:focus-visible,
+body:has(.pswp) .player :focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--ink);
+}
+.pswp__caption {
+  position: absolute;
+  inset: auto calc(var(--viewer-safe-right) + 12px) calc(var(--viewer-safe-bottom) + 12px)
+    calc(var(--viewer-safe-left) + 12px);
+  margin: auto;
+  width: fit-content;
+  max-width: min(40rem, var(--viewer-inner-width));
+  padding: 6px 14px;
+  border-radius: 16px;
+  background: var(--viewer-glass);
+  color: var(--cream);
+  font: 14px / 20px var(--font-sans);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.pswp__caption:not([hidden]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pswp .pswp__top-bar .pswp__button--info[aria-expanded="true"] {
+  background: var(--cream);
+  color: var(--ink);
+}
+.pswp__info {
+  position: absolute;
+  z-index: 12;
+  top: calc(64px + var(--viewer-safe-top));
+  right: calc(var(--viewer-safe-right) + var(--viewer-gap) + 56px);
+  width: min(340px, var(--viewer-inner-width));
+  max-height: calc(100% - var(--viewer-safe-top) - var(--viewer-safe-bottom) - 176px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 16px;
+  border: 1px solid var(--modal-line);
+  border-radius: 16px;
+  background: var(--modal-bg);
+  color: var(--cream);
+  font: 14px / 1.6 var(--font-sans);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+.pswp__info dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0;
+}
+.pswp__info dt {
+  color: var(--modal-muted);
+}
+.pswp__info dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pswp__info a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-top: 14px;
+  border: 1px solid var(--modal-line);
+  border-radius: 24px;
+  background: var(--line-soft);
+}
+.pswp__info a:hover {
+  background: var(--line);
+}
+/* 大图失败时要能同时读完信息和重试。短横屏将重试放到图注的位置。 */
+@media (min-height: 441px) {
+  .pswp:has(.lightbox-notice) .pswp__info {
+    max-height: calc(100% - var(--viewer-safe-top) - var(--viewer-safe-bottom) - 248px);
+  }
+}
+@media (max-height: 440px) {
+  .pswp:has(.lightbox-notice) .pswp__caption {
+    display: none;
+  }
+  .pswp .lightbox-notice {
+    bottom: calc(12px + var(--viewer-safe-bottom));
+    padding-left: 12px;
+    gap: 8px;
+    font-size: 13px;
+  }
 }
 .calendar-share {
   position: absolute;
-  z-index: 5;
-  inset: 64px 0 auto;
+  z-index: 12;
+  inset: calc(64px + var(--viewer-safe-top)) var(--viewer-safe-right) auto var(--viewer-safe-left);
   margin: auto;
   width: fit-content;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - var(--viewer-safe-left) - var(--viewer-safe-right) - 32px);
   padding: 12px 16px;
   background: var(--modal-bg);
   color: var(--cream);
@@ -1942,25 +2152,47 @@ img.is-loading {
 .calendar-share input {
   display: block;
   width: min(68vw, 440px);
+  max-width: 100%;
   font-size: 16px;
   margin-top: 8px;
 }
 .calendar-share input[hidden] {
   display: none;
 }
-@media (max-width: 400px) {
-  .pswp:has(.pswp__button--copy-photo) .pswp__button--back {
-    padding: 0 8px;
-    margin-left: 0;
-    letter-spacing: 0;
+@media (max-height: 400px) {
+  .calendar-share {
+    max-width: var(--viewer-inner-width);
   }
-  .pswp:has(.pswp__button--copy-photo) .pswp__preloader {
+}
+@media (max-width: 480px) {
+  .pswp .pswp__top-bar .pswp__button--back {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+  .pswp .pswp__preloader {
     display: none;
   }
-  .pswp:has(.pswp__button--copy-photo) .pswp__counter {
+  .pswp .pswp__counter {
+    padding-inline: 7px;
     font-size: 12px;
-    margin-left: 8px;
-    white-space: nowrap;
+  }
+}
+@media (max-width: 390px) {
+  .pswp .pswp__top-bar {
+    gap: 4px;
+  }
+  .pswp__destination {
+    display: none;
+  }
+  .pswp__info dl {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .pswp__info dt {
+    font-size: 12px;
+  }
+  .pswp__info dd + dt {
+    margin-top: 10px;
   }
 }
 
@@ -2060,6 +2292,28 @@ img.is-loading {
 .player-toggle:hover {
   border-color: var(--cream);
   transform: scale(1.06);
+}
+body:has(.pswp) .player {
+  right: calc(var(--viewer-safe-right) + var(--viewer-gap));
+  bottom: calc(var(--viewer-safe-bottom) + 12px);
+}
+body:has(.pswp) .player-toggle {
+  width: 44px;
+  height: 44px;
+}
+body:has(.pswp) .player-hint {
+  right: 0;
+  bottom: calc(100% + 16px);
+}
+body:has(.pswp) .player-panel {
+  max-width: calc(
+    100vw -
+    var(--viewer-safe-left) -
+    var(--viewer-safe-right) -
+    2 *
+    var(--viewer-gap)
+  );
+  max-height: min(62vh, 520px, 100dvh - var(--viewer-safe-top) - var(--viewer-safe-bottom) - 136px);
 }
 .player-disc {
   position: absolute;

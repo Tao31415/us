@@ -520,14 +520,23 @@ export function initCalendarDialog() {
     { signal: controller.signal },
   );
   listen(photos, 'lightbox:change', (event) => {
+    if (status.querySelector('button')) notice('');
     position?.viewing(event.detail);
     const id = photos.querySelectorAll('a')[event.detail]?.dataset.photoId;
     if (id) navigation.photo(id);
   });
   listen(photos, 'lightbox:close', () => navigation.closePhoto());
-  listen(photos, 'lightbox:error', () => {
+  listen(photos, 'lightbox:error', (event) => {
     navigation.closePhoto();
-    notice('大图加载失败，请稍后重试');
+    notice('');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = '重试打开';
+    retry.onclick = () => {
+      notice('');
+      restoreDayViewer(event.detail);
+    };
+    status.append('照片查看器加载失败', retry);
   });
   enableCalendarSwipe(
     grid,

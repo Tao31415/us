@@ -1,3 +1,140 @@
+# PhotoSwipe 第三阶段交接（2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+完成[第三阶段 05 相册单张分享和 06 照片信息](docs/photoswipe-improvements.md)，让单张链接在重排、刷新及前进后退时定位同一张，信息只读取实际字段，并能跳至拍摄日。**第三阶段 5 项验收全部通过，累计完成 01–06。**
+
+## 2. 已完成改动清单
+
+- 新增 `src/scripts/album-history.ts`。由 `albumHistory` 管理相册与灯箱两层记录，`requestedCover` 保留刷新前的初始封面，`albumPhotoAddress` 生成单张地址。`src/layouts/BaseLayout.astro` 在 ClientRouter 前注册监听，`src/scripts/shuffle-album.ts` 用记录恢复封面。`src/scripts/init.ts` 的 `initGalleries` 在换页后先排好网格并初始化轮播。
+- `src/scripts/lightbox.ts` 的 `createLightbox`、`cancelViewer`、`teardownLightbox` 处理直达、等待取消、重试、后退及快速前进。`src/scripts/calendar-share.ts` 的 `registerPhotoShare` 共用成功提示和复制框，保留日历原地址。`src/scripts/lightbox-controls.ts` 的 `registerLightboxControls`、`moveFocus` 管理信息、分享、Tab 和 Esc。`src/scripts/music-player.ts` 的 `initMusicPlayer` 在焦点进入灯箱时收起播放器面板。
+- 新增 `src/scripts/lightbox-info.ts`，`registerPhotoInfo`、`renderInfo` 按当前照片更新字段与当日链接。`src/pages/albums/[slug].astro`、`src/lib/calendar-data.ts` 的 `calendarFiles`、`src/scripts/day-grid.ts` 的 `createEntry` 区分拍摄日、画面描述和图注。`src/styles/global.css` 调整窄屏、独立滚动、焦点环、安全区和重试位置。
+- `tests/browser.e2e.ts` 新增 16 项并更新已有历史与工具栏断言，`tests/assets.test.ts` 逐张核对入口和日期分组。`README.md`、`docs/photoswipe-improvements.md` 和本文件同步操作说明与验收记录，旧交接原文保留在下方。
+- 按用户要求将 01–06 的实现、测试和文档合并为一次本地提交，覆盖 24 个文件，父提交为 `ee6125e`。未推送、未部署。下方各阶段的工作区状态为历史记录。
+
+## 3. 已运行验证与真实结果
+
+- 修改前，05 的首批 7 项和 06 的首批 5 项分别复现缺少相册分享、直达、历史层和信息入口。额外复现了 WebKit 播放后面板未收起、直达等待中后退失焦、从拍摄日返回时轮播起点错误、重试提示遮挡。首次全量中新用例遇到末张恰好是隐藏封面，已让网格断言选取两端都有可见入口的一段。上述回归全部通过。
+- Bun 1.5.0、PhotoSwipe 5.4.4。`bun --bun run format`、`bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos` 通过。Astro 检查 69 个文件，0 错误、警告和提示。
+- `MEDIA_DIR='' bun --bun run test:all` 通过 39 项基础、4 页构建、8 项产物和 Chromium 113 项。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 WebKit 113 项。每套引擎 1,130 个断言，无失败或跳过。新增 16 项另用 `--rerun-each 3` 各通过 48 次。
+- 额外通过 112 组相册布局及命中检查，以及临时站点的 12 组图注和描述组合。未测试真机 Safari、实际读屏软件或线上站点。保留两条既有 Biome 配置提示和 Vite 字体运行时解析提示。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 本次 05、06 已完成。下次先执行 `git status --short --branch -uall && git log -3 --oneline && git diff --check`，核对本地提交和工作区，再阅读[第四阶段方案](docs/photoswipe-improvements.md)。
+2. 用户要求进入第四阶段时，先做 07 的对照。阅读 `scripts/optimize-images.ts`、`src/lib/media.ts`、`src/pages/albums/[slug].astro`、`src/lib/calendar-data.ts`、`src/scripts/day-grid.ts` 和相关测试。先用隔离样本检查 960px 档的尺寸、画质、传输量与仓库增量，不能把已有 WebP 的二次编码结果当作原图试验。
+3. 再评估 08 的首屏节点精简，保留完整灯箱顺序和所有照片入口。09 依实测收益决定，10 属可选增强。07–10 尚未实施。
+
+## 5. 关键约束与已排雷结论
+
+- 保持 Bun、Biome、Astro strict 和 `/us/`。本轮只读入库素材，未改照片、音频及数据清单。本次仅本地提交，不推送、不部署，不走 `make deploy`。WebKit 临时缓存过期时可用 Bun 重新安装。
+- 普通 `?photo=<文件名>` 只指定首图，`&view=1` 才直达灯箱。历史记录保留 Astro 及其他组件的字段。正常点击成功后才加层，直达先补相册层，翻页只替换。后退触发的关闭不能再退一次。恢复顺序以当前 DOM 和文件名为准，不能使用旧序号或重排浏览中的网格。
+- 当前清单只记录处理后的展示尺寸，未提供原图尺寸。相册日期不能代替拍摄日。信息面板只显示明确填写的描述和图注，缩略图替代文字可以回退。WebKit 在模块被拦截时可能延迟 load，慢网后退测试等导航提交再放行请求。短横屏失败时，重试占用图注位置，完整内容可在信息中滚动查看。
+
+---
+
+# PhotoSwipe 第二阶段交接（2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+完成 [PhotoSwipe 与照片查看页优化方案](docs/photoswipe-improvements.md) 第二阶段 03、04。相册和当日照片可收起、找回看图控件，保留缩放和翻页，退出入口唯一，键盘、音乐和读屏状态互不干扰。**第二阶段 5 项验收已通过，累计完成 01–04。** 下一阶段为 05 相册单张分享和 06 照片信息。
+
+## 2. 已完成改动清单
+
+- 新增 `src/scripts/lightbox-controls.ts`。`registerLightboxControls` 管理开场、唯一返回按钮、显隐和背景隔离，`bindGestures` 处理鼠标单击与双击及取消，`moveFocus` 管理灯箱和播放器的 Tab 顺序，`describePhotos`、`bindZoomLabel` 更新图注、读屏状态和操作名称。
+- `src/scripts/lightbox.ts` 的 `createLightbox` 接入上述控件，移除默认关闭按钮和重复的焦点处理。`src/scripts/calendar-share.ts` 的 `registerPhotoShare` 返回清理函数，收起时作废迟到的复制回调。`src/scripts/music-player.ts` 的 `initMusicPlayer` 更新展开与收起名称，收起后恢复焦点，键盘回到灯箱时收起面板。
+- `src/styles/global.css` 更新显隐、焦点环、44px 按钮、图注、安全区、分享框与播放器布局，禁止看图时滚动底页。`tests/browser.e2e.ts` 新增 11 项用例，补充单图、失败和日历分享断言。`README.md` 和 `docs/photoswipe-improvements.md` 更新操作与验收记录，`HANDOFF.md` 保留前一阶段原文。
+- 本地 `main` 仍在 `ee6125e`，领先本地跟踪的 `origin/main` 3 个提交。两阶段工作区合计 15 个变动路径，含未跟踪的方案、`lightbox-controls.ts`、`lightbox-feedback.ts`。未暂存、未提交、未推送、未部署。
+
+## 3. 已运行验证与真实结果
+
+- 修改前触屏轻触后透明度仍为 1，重复关闭按钮仍存在，320px 下返回按钮不足 44px。排查过程中另复现开场结束和延迟单击抢焦点、PageDown 使底页滚动 804px、568×320 横屏控件重叠。对应回归已通过。
+- Bun 1.5.0、PhotoSwipe 5.4.4。`bun --bun run format`、`bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos` 通过。Astro 检查 67 个文件，0 错误、警告和提示。
+- `MEDIA_DIR='' bun --bun run test:all` 通过 39 项基础测试、4 页构建、8 项产物和 Chromium 97 项。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 WebKit 97 项。两引擎各 952 个断言，无跳过或失败。新增 11 项另用 `--rerun-each 3` 各通过 33 次。
+- 检查 9 个视口、正常和减少动效、模拟安全区与控件实际命中。Chromium 另用多点触摸输入验证双指放大、横滑和下拉退出。未测试真机 Safari、实际读屏软件或线上站点。保留 Biome 原有两条配置提示和 Vite 字体运行时解析提示。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 先执行 `git status --short --branch -uall && git log -3 --oneline && git diff --check`，阅读 [第三阶段方案](docs/photoswipe-improvements.md)、`src/scripts/lightbox.ts`、`src/scripts/lightbox-controls.ts`、`src/scripts/calendar-share.ts`、`src/scripts/calendar-history.ts`、`src/scripts/transitions.ts` 和 `tests/browser.e2e.ts`。
+2. 用户要求进入下一阶段后先做 05。先验证普通 `?photo=` 只选封面，再确定单张直达标记，补充乱序、失效标识、剪贴板降级、关闭和历史前进后退测试。复用现有分享和焦点逻辑。
+3. 再做 06。区分处理尺寸与原图尺寸、描述与图注，只展示已有信息。完成双引擎全量验证后再勾选。05–10 均未实施。
+
+## 5. 关键约束与已排雷结论
+
+- 继续使用 Bun、Biome、Astro strict 和 `/us/`。只使用已入库产物，不碰仓库外的原始照片或音乐。延续暂不提交、推送和部署的要求，含代码的变更不走 `make deploy`。
+- PhotoSwipe 在开场结束才绑定默认键盘，自动聚焦会覆盖开场期间的用户操作。灯箱和播放器现在共用 Tab 范围，背景通过 `inert` 隔离，退出交给相册或日历恢复最后一张。新增可交互元素时同步检查 `moveFocus`、Esc 优先级和隐藏状态。
+- 只在开场结束补一次显示标记，不能在翻页、缩放或旋转时强制显示。只检查透明度或点击中心会漏掉不可见按钮和提示气泡，需同时检查焦点、辅助功能树、命中及边界。WebKit 临时缓存失效时用 Bun 重新安装。
+
+---
+
+# PhotoSwipe 第一阶段交接（2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+完成 [PhotoSwipe 与照片查看页优化方案](docs/photoswipe-improvements.md) 第一阶段 01、02，关闭后能从最后一张接着看，慢网可以取消，模块和单张图片失败都能重试，转场、音乐及日历历史保持正常。**7 项验收已全部通过。** 后续从第二阶段 03、04 开始。
+
+## 2. 已完成改动清单
+
+- `src/scripts/lightbox.ts` 的 `createLightbox`、`loadModule`、`cancelPendingViewer`、`prepareLightboxNavigation` 处理实际网格的翻图通知、关闭后焦点、隐藏封面、连续点选和路由离开。`src/scripts/transitions.ts` 的 `initTransitions` 在准备导航和页面离开时撤销待打开操作。
+- `src/scripts/gallery-mode.ts` 的 `focusAlbumPhoto` 处理可见范围、焦点和转屏。`src/scripts/album-hero.ts` 的 `initAlbumHero` 收到 `lightbox:hero` 后通过原有 `show` 恢复对应封面。`src/env.d.ts` 补齐事件类型。
+- 新增 `src/scripts/lightbox-feedback.ts`，`showOpening` 负责延迟提示、取消和模块重试，`registerPhotoRetry` 保留预览并通过 `refreshSlideContent` 单独刷新当前图。`src/scripts/calendar-dialog.ts` 的 `initCalendarDialog` 在日历状态栏提供原照片重试，保留原有逐层历史。`src/styles/global.css` 增加提示和操作按钮样式。
+- `tests/browser.e2e.ts` 增加 `turnPhoto`、`albumFocus`、`finishModule` 和 15 项浏览器用例，扩展原有单图、轮播暂停和右栏定位断言。`README.md` 补充操作说明，`docs/photoswipe-improvements.md` 记录验收结果，`HANDOFF.md` 在历史交接前添加本节。
+- 接手时本地 `main` 在 `ee6125e`，领先本地跟踪的 `origin/main` 3 个提交，已有三份未提交文档。当前合计 12 个变动路径，包含未跟踪的方案与新脚本。未暂存、未提交、未推送、未部署。
+
+## 3. 已运行验证与真实结果
+
+- 修改前新增测试复现第 8 张退出后焦点回到第 2 张、隐藏封面无焦点、转屏后照片移出视口、Esc 取消后仍弹出灯箱和缺少重试按钮。关闭动画中后退也曾出现旧页重新获得焦点。对应回归已通过。
+- Bun 1.5.0、PhotoSwipe 5.4.4。`bun --bun run format`、`bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos` 通过。Astro 检查 66 个文件，0 错误、警告、提示。
+- `MEDIA_DIR='' bun --bun run test:all` 通过基础 39 项、4 页构建、产物 8 项、Chromium 86 项。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 WebKit 86 项。两引擎各 780 个断言，无失败或跳过。
+- 另在相同构建上跑 8 个视口 × 2 种动效 × 2 个引擎，共 32 组。模块失败、图片失败、按钮边界和命中、重试解码、相邻翻图后退出位置全部通过。未验证真机 Safari 或线上站点。Biome 原有 schema 版本和 recommended 弃用提示、Vite 字体路径运行时解析提示仍在。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 新会话先执行 `git status --short --branch -uall && git log -3 --oneline && git diff --check`，核对上述路径和提交状态。阅读 [方案第二阶段](docs/photoswipe-improvements.md) 和 `src/scripts/lightbox.ts`、`src/scripts/lightbox-feedback.ts`、`src/styles/global.css`、`src/scripts/music-player.ts`、`tests/browser.e2e.ts`。
+2. 用户要求继续下一阶段时从 03 开始。在浏览器用例中复现轻触后工具栏仍然可见，保留首次打开动画被打断时能找回控件的保护。覆盖手势、键盘、播放器 Esc 和减少动效。
+3. 再做 04，合并重复返回入口，区分相册与当日照片的返回名称，检查中文名称、44px 触控区域、320px 窄屏与 915×412 横屏。完整回归通过后再勾选。03–10 均未实施。
+
+## 5. 关键约束与已排雷结论
+
+- 继续使用 Bun、Biome、Astro strict 和 `/us/`。只用已入库的处理产物，不触碰仓库外源素材或手改媒体清单，不走 `make deploy`。沿用暂不提交、推送、部署的要求。
+- 保留动态导入和 PhotoSwipe 的请求编号保护。取消等待时清除 `shouldOpen` 并移除监听器。浏览器仍可能完成模块下载。路由离开时抑制焦点恢复与等待关闭动画分开处理，避免相互阻塞。
+- WebKit 转屏会自行调整滚动值。判断照片是否仍可见需考虑原可见范围和分栏后的页底。下拉测试等待背景实际变淡后再松手。测试图片失败时留意浏览器复用已解码资源，额外视口验证仅在测试页面为目标图片设置独立查询参数，等缩略图加载完成再测。临时 WebKit 缓存若失效可用 Bun 重新安装。
+
+---
+
+# PhotoSwipe 与照片查看页交接（历史方案，2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+本轮只记录 [PhotoSwipe 与照片查看页优化方案](docs/photoswipe-improvements.md)，已完成 5 个阶段、10 个事项的现状、实测、建议与验收清单。**优化尚未实施。** 后续目标是从最后查看的照片继续浏览，弱网可取消和重试，保留转场、日历历史与音乐连续性。完成各阶段需通过对应新增用例与两套浏览器回归。
+
+## 2. 已完成改动清单
+
+- 本地 `main` 位于 `ee6125e`，相对本地跟踪的 `origin/main` 领先 3 个提交，依次是日历 `f7f1adb`、影像 `defe223`、TypeScript 迁移 `ee6125e`。23 个客户端脚本与封面同步测试已迁移。下方旧记录中的未提交状态和 JavaScript 源路径属于历史信息，当前以 TypeScript 文件为准。
+- 新增 [docs/photoswipe-improvements.md](docs/photoswipe-improvements.md)，记录 01–10 的优先级、复现方法、代码入口、验收和性能试算。建议先完成 01–08，09 按实测收益决定，10 为可选增强。
+- [README.md](README.md) 的“布局与看图”增加方案入口。`HANDOFF.md` 顶部增加本节，分隔线以下原文保留。本轮仅上述 3 个文档，未提交、未推送、未部署。
+
+## 3. 已运行验证与真实结果
+
+- **迁移提交前的基线**　Bun 1.5.0。`bun --bun run format:check`、`bun --bun run check` 和 TypeScript `tsc --noEmit` 通过，Astro 检查 65 个文件，0 错误、警告和提示。`MEDIA_DIR='' bun --bun run test:all` 通过基础 39 项、构建 4 页、产物 8 项、Chromium 71 项。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 WebKit 71 项。Biome 原有两条配置信息和 Vite 字体路径运行时解析提示仍在。
+- **提交后的专项复现**　用 Bun 本地服务和 Playwright 测试已有构建。两引擎均出现第 2 张翻至第 8 张后 Esc 回到第 2 张、等待模块时 Esc 无法取消、相册模块失败无提示、大图失败只显示 “The image cannot be loaded”、轻触后顶栏仍显示。旧回归未覆盖这些情形。未测真机 Safari 或线上站点。
+- **性能样本**　245 张相册约 1,861 个 DOM 元素。390px 宽、DPR 2 的单列样本选择了 1800px 图。抽样 25 张已处理 WebP，内存缩至 960px 后均值约 178 → 53 KiB。约 70% 是单图试算，正式收益需要外部原图验证。
+- **本轮文档检查**　用 Bun 检查 5 个阶段、10 个连续编号、25 条未勾选验收项、方案与新增入口的本地链接及旧交接原文。`git diff --check` 及新增文件空白检查通过。文档阶段未重跑应用测试。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 接手时先执行 `git status --short --branch -uall && git log -3 --oneline && git diff --check`，读取本文件和[方案第一阶段](docs/photoswipe-improvements.md)，核对上述文档是否已提交。当前仅完成记录，后续按用户要求进入实施。
+2. 获准实施后先做 01。在 [tests/browser.e2e.ts](tests/browser.e2e.ts) 用可见网格链接复现连续翻图后 Esc 的定位问题。比较 [lightbox.ts](src/scripts/lightbox.ts) 的 `createLightbox`、[gallery-mode.ts](src/scripts/gallery-mode.ts) 的 `initGalleryModes` 和 [day-position.ts](src/scripts/day-position.ts) 的 `trackDayPosition`。先让测试复现失败，再修复焦点、定位与隐藏封面回退。
+3. 再做 02。拦截首次模块和大图请求，覆盖慢网取消、失败重试、连续点击、离开和前进后退。核对 [calendar-dialog.ts](src/scripts/calendar-dialog.ts) 的日历错误恢复与 [transitions.ts](src/scripts/transitions.ts) 的页面切换。按方案跑完整回归后再勾选验收项。
+
+## 5. 关键约束与已排雷结论
+
+- 相册灯箱绑定 `#album-gallery`，布局切换监听子节点 `#album-photos`。现有翻图和关闭事件只在日历分支转发，向父节点派发事件不会传给子节点。恢复位置时避开路由离开，不能重排网格或丢掉初始封面链接。
+- `src/styles/global.css` 强制显示顶栏是为了规避开场动画被打断后找不到返回按钮。调整显隐要保留保护逻辑。PhotoSwipe 模块取消还需阻止迟到打开，不能只隐藏加载提示。已有 `?photo=` 用于首页封面转场，分享直达的独立标记尚未定案。
+- 使用 Bun、Biome、Astro strict 与 `/us/`。不操作外部原始素材，不手改已入库的媒体和清单，不使用照片快速部署。临时 WebKit 缓存可能失效。文档与后续代码按用户要求单独提交或发布。
+
+---
+
 # 旅行相册与影像优化第二阶段交接（2026-12-29）
 
 ## 1. 当前总目标与验收标准

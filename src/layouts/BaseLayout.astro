@@ -21,8 +21,10 @@ const base = import.meta.env.BASE_URL;
 <html lang="zh-CN">
   <head>
     <script>
-      // Chromium 在 window 上按注册顺序分派 popstate。日历的同页记录要先于路由处理。
+      // Chromium 在 window 上按注册顺序分派 popstate。日历和相册的同页记录先于路由处理。
       import '../scripts/calendar-history.ts';
+      import { listenForAlbumHistory } from '../scripts/album-history.ts';
+      listenForAlbumHistory();
     </script>
     <ClientRouter />
     <meta charset="utf-8" />

@@ -1,7 +1,10 @@
 import type PhotoSwipe from 'photoswipe';
 import type { Bounds, PhotoSwipeFiltersMap, PhotoSwipeModule, SlideData } from 'photoswipe';
 import PhotoSwipeLightbox from 'photoswipe/lightbox';
-import { registerPhotoShare } from './calendar-share.ts';
+import { albumHistory } from './album-history.ts';
+import { focusAlbumPhoto } from './gallery-mode.ts';
+import { registerLightboxControls } from './lightbox-controls.ts';
+import { registerPhotoRetry, showOpening } from './lightbox-feedback.ts';
 import { revealPhoto } from './photo-preview.ts';
 
 const galleries = ['#album-gallery', '#day-photos'] as const;
@@ -15,7 +18,35 @@ interface HeroOrigin {
 const instances = new Map<GallerySelector, PhotoSwipeLightbox>();
 // 后退触发的异步关闭不能再弹出之后前进的记录。
 const cancelledViewers = new WeakSet<PhotoSwipe>();
+// 路由可能在关闭动画结束前开始准备。这里只抑制旧页的焦点恢复，不阻塞路由等待动画。
+const departures = new WeakMap<PhotoSwipe, AbortSignal>();
+let albumNavigation: ReturnType<typeof albumHistory> | undefined;
 let heroOrigin: HeroOrigin | null = null;
+// 同一时间只能打开一个灯箱。取消等待不打断浏览器的 import，但会作废这次打开。
+let opening:
+  | {
+      lightbox: PhotoSwipeLightbox;
+      controller: AbortController;
+      source: HTMLElement | null | undefined;
+    }
+  | undefined;
+
+function clearOpening() {
+  opening?.controller.abort();
+  opening = undefined;
+}
+
+export function cancelPendingViewer() {
+  if (!opening) return;
+  opening.lightbox.shouldOpen = false;
+  heroOrigin = null;
+  clearOpening();
+}
+
+export function prepareLightboxNavigation(signal: AbortSignal) {
+  cancelPendingViewer();
+  if (window.pswp) departures.set(window.pswp, signal);
+}
 
 // 动态导入 PhotoSwipe 期间也要暂停轮播，否则点选照片和打开照片可能不一致。
 export function isViewingPhoto() {
@@ -62,27 +93,65 @@ function getThumbBounds(
 }
 
 function createLightbox(gallerySelector: GallerySelector, gallery: HTMLElement) {
-  let generation = 0;
   async function loadModule(): Promise<PhotoSwipeModule | undefined> {
-    const id = ++generation;
+    // 同一灯箱连续点选时，PhotoSwipe 自身按请求编号过滤旧模块。
+    clearOpening();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const index = lightbox.options.index ?? 0;
+    const origin = heroOrigin;
+    const link = lightbox.getItemData(index).element;
+    const source =
+      origin || link?.closest('[hidden]')
+        ? gallery.querySelector<HTMLElement>('.detail__open')
+        : link;
+    opening = { lightbox, controller, source };
+    const showFailure = showOpening(signal, () => {
+      cancelPendingViewer();
+      source?.focus({ preventScroll: true });
+      albumNavigation?.close();
+      gallery.dispatchEvent(new Event('lightbox:close'));
+    });
     try {
-      return await import('photoswipe');
+      const module = await import('photoswipe');
+      if (signal.aborted || !lightbox.shouldOpen) return;
+      return module;
     } catch {
-      if (id !== generation || !lightbox.shouldOpen) return;
+      if (signal.aborted || !lightbox.shouldOpen) return;
       lightbox.shouldOpen = false;
       heroOrigin = null;
-      gallery.dispatchEvent(new Event('lightbox:error'));
+      source?.focus({ preventScroll: true });
+      if (gallerySelector === '#day-photos') {
+        clearOpening();
+        gallery.dispatchEvent(new CustomEvent('lightbox:error', { detail: index }));
+      } else {
+        albumNavigation?.close();
+        showFailure(() => {
+          // 失败后轮播可继续。重试仍打开原照片，只从仍在显示的首图缩放。
+          if (origin?.image.closest('.is-active')) heroOrigin = origin;
+          lightbox.loadAndOpen(index);
+        });
+      }
     }
   }
 
   const lightbox = new PhotoSwipeLightbox({
     gallery: gallerySelector,
+    // 灯箱和独立播放器共用焦点范围，开场结束时不能强制把焦点拉回灯箱根节点。
+    // 相册和当日照片都按最后一张恢复焦点，避免先滚回打开入口。
+    trapFocus: false,
+    returnFocus: false,
     // 日历可以在动态导入期间切日，避免预加载器继续持有上一组节点。
     preloadFirstSlide: gallerySelector !== '#day-photos',
     children: 'a[data-pswp]',
     // PhotoSwipe 5 的类型只描述成功返回。preload 在使用模块前会先检查 shouldOpen，
     // 取消或失败时不再打开，也不能让其内部的 Promise.all 产生未处理的拒绝。
     pswpModule: loadModule as () => Promise<PhotoSwipeModule>,
+    errorMsg: '大图加载失败',
+    close: false,
+    zoomTitle: '放大照片',
+    arrowPrevTitle: '上一张',
+    arrowNextTitle: '下一张',
     bgOpacity: 0.94,
     showHideAnimationType: 'zoom',
     showAnimationDuration: 320,
@@ -91,28 +160,63 @@ function createLightbox(gallerySelector: GallerySelector, gallery: HTMLElement) 
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
   });
 
-  lightbox.on('keydown', (event) => {
-    const target = event.originalEvent.target;
-    if (target instanceof Element && target.closest('[data-player].is-open, .calendar-share input'))
-      event.preventDefault();
+  lightbox.on('beforeOpen', () => {
+    clearOpening();
+    if (lightbox.pswp) registerPhotoRetry(lightbox.pswp);
+  });
+  lightbox.addFilter('clickedIndex', (index) => {
+    if (index >= 0) heroOrigin = null;
+    return index;
   });
 
+  lightbox.on('uiRegister', () => {
+    if (lightbox.pswp) registerLightboxControls(lightbox.pswp, gallerySelector === '#day-photos');
+  });
+
+  const grid = gallery.querySelector('#album-photos') ?? gallery;
+  lightbox.on('change', () => {
+    const viewer = lightbox.pswp;
+    if (!viewer || cancelledViewers.has(viewer)) return;
+    const file = viewer.currSlide?.data.element?.dataset.photo;
+    if (file) albumNavigation?.photo(file, viewer.currIndex === heroOrigin?.index);
+    grid.dispatchEvent(new CustomEvent('lightbox:change', { detail: viewer.currIndex }));
+  });
   if (gallerySelector === '#day-photos') {
-    lightbox.on('uiRegister', () => {
-      if (lightbox.pswp) registerPhotoShare(lightbox.pswp);
-    });
-    lightbox.on('change', () => {
-      if (!lightbox.pswp) return;
-      gallery.dispatchEvent(
-        new CustomEvent('lightbox:change', { detail: lightbox.pswp.currIndex }),
-      );
-    });
     lightbox.on('close', () => {
       if (lightbox.pswp && !cancelledViewers.has(lightbox.pswp))
         gallery.dispatchEvent(new Event('lightbox:close'));
     });
     lightbox.on('destroy', () => {
       lightbox.options.dataSource = undefined;
+    });
+  } else {
+    lightbox.on('close', () => {
+      const viewer = lightbox.pswp;
+      if (viewer && !cancelledViewers.has(viewer)) albumNavigation?.close();
+    });
+    lightbox.on('destroy', () => {
+      const viewer = lightbox.pswp;
+      const link = viewer?.currSlide?.data.element;
+      if (!viewer || !link) return;
+      const index = viewer.currIndex;
+      const hero = index === heroOrigin?.index || !!link.closest('[hidden]');
+      queueMicrotask(() => {
+        const departure = departures.get(viewer);
+        if (
+          !link.isConnected ||
+          window.pswp ||
+          albumNavigation?.viewing ||
+          (departure && !departure.aborted)
+        )
+          return;
+        if (!hero) return focusAlbumPhoto(link, index === viewer.options.index);
+        // 初始封面在网格中隐藏，轮播可能早已切到别的照片。
+        const root = gallery.querySelector<HTMLElement>('[data-album-hero]');
+        const button = root?.querySelector<HTMLButtonElement>('.detail__open');
+        if (!root || !button) return;
+        root.dispatchEvent(new CustomEvent('lightbox:hero', { detail: index }));
+        focusAlbumPhoto(button, index === viewer.options.index);
+      });
     });
   }
 
@@ -139,20 +243,37 @@ function createLightbox(gallerySelector: GallerySelector, gallery: HTMLElement) 
   lightbox.on('destroy', () => {
     heroOrigin = null;
   });
-  lightbox.on('uiRegister', () => {
-    lightbox.pswp?.ui?.registerElement({
-      name: 'back',
-      ariaLabel: '返回相册',
-      title: '返回相册',
-      order: 9,
-      isButton: true,
-      html: '<span>← 返回</span>',
-      onClick: 'close',
-    });
-  });
 
   lightbox.init();
   instances.set(gallerySelector, lightbox);
+  if (gallerySelector === '#album-gallery') {
+    let revision = 0;
+    albumNavigation = albumHistory(
+      gallery,
+      async (index, hero) => {
+        const request = ++revision;
+        await waitForLightbox();
+        if (request !== revision || !gallery.isConnected || window.pswp) return;
+        if (hero) {
+          const root = gallery.querySelector<HTMLElement>('[data-album-hero]');
+          root?.dispatchEvent(new CustomEvent('lightbox:hero', { detail: index }));
+          const image = root?.querySelector<HTMLImageElement>('.is-active .detail__hero-img');
+          if (image) heroOrigin = { index, image };
+        }
+        lightbox.loadAndOpen(index);
+      },
+      () => {
+        revision++;
+        // 模块失败也会退回相册。失败提示留在原位，供用户重试。
+        if (lightbox.shouldOpen) {
+          const source = opening?.source;
+          cancelPendingViewer();
+          if (source?.isConnected) focusAlbumPhoto(source, true);
+        }
+        if (lightbox.pswp) cancelViewer(lightbox.pswp);
+      },
+    );
+  }
 }
 
 export function initLightbox() {
@@ -178,12 +299,17 @@ export function waitForLightbox(): Promise<void> | undefined {
 export function cancelDayViewer() {
   const lightbox = instances.get('#day-photos');
   if (!lightbox) return;
+  cancelPendingViewer();
   lightbox.shouldOpen = false;
   const viewer = lightbox.pswp;
   if (!viewer) {
     lightbox.options.dataSource = undefined;
     return;
   }
+  cancelViewer(viewer);
+}
+
+function cancelViewer(viewer: PhotoSwipe) {
   if (viewer.isDestroying || cancelledViewers.has(viewer)) return;
   cancelledViewers.add(viewer);
   if (viewer.opener.isOpening) {
@@ -196,10 +322,13 @@ export function restoreDayViewer(index: number) {
 }
 
 export function teardownLightbox() {
+  albumNavigation?.destroy();
+  albumNavigation = undefined;
+  cancelPendingViewer();
   for (const lightbox of instances.values()) {
     const viewer = lightbox.pswp;
     if (viewer) {
-      viewer.options.returnFocus = false;
+      cancelledViewers.add(viewer);
       // 动态模块可能刚好在路由准备完成和 DOM 交换之间打开。
       if (viewer.opener.isOpening) {
         viewer.on('openingAnimationEnd', () => queueMicrotask(() => viewer.destroy()));
@@ -219,7 +348,7 @@ export function openLightboxAt(
 ) {
   initLightbox();
   const lightbox = instances.get(gallerySelector);
-  if (!lightbox || !image || isViewingPhoto()) return false;
+  if (!lightbox || !image || window.pswp) return false;
   heroOrigin = { index, image };
   if (lightbox.loadAndOpen(index)) return true;
   heroOrigin = null;

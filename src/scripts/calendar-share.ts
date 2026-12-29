@@ -1,4 +1,5 @@
 import type PhotoSwipe from 'photoswipe';
+import { albumPhotoAddress } from './album-history.ts';
 
 export function shareAddress(date: string, photo?: string) {
   const url = new URL(location.pathname, location.origin);
@@ -8,7 +9,7 @@ export function shareAddress(date: string, photo?: string) {
 }
 
 // 复制和降级输入框都要留在 PhotoSwipe 的焦点范围内。
-export function registerPhotoShare(viewer: PhotoSwipe) {
+export function registerPhotoShare(viewer: PhotoSwipe, dismissInfo: () => void) {
   const { element, ui } = viewer;
   if (!element || !ui) return;
   const panel = document.createElement('div');
@@ -41,16 +42,20 @@ export function registerPhotoShare(viewer: PhotoSwipe) {
     name: 'copy-photo',
     title: '复制单张照片链接',
     ariaLabel: '复制单张照片链接',
-    order: 10,
+    order: 11,
     isButton: true,
     html: '分享',
     async onClick() {
+      dismissInfo();
       reset();
       const id = generation;
-      const photo = viewer.currSlide?.data.element?.dataset.photoId;
-      const date = new URLSearchParams(location.search).get('date');
-      if (!photo || !date) return;
-      const url = shareAddress(date, photo);
+      const data = viewer.currSlide?.data.element?.dataset;
+      const url = data?.photo
+        ? albumPhotoAddress(data.photo)
+        : data?.photoId && data.date
+          ? shareAddress(data.date, data.photoId)
+          : undefined;
+      if (!url) return;
       try {
         await navigator.clipboard.writeText(url.href);
         if (id !== generation) return;
@@ -69,4 +74,5 @@ export function registerPhotoShare(viewer: PhotoSwipe) {
       }
     },
   });
+  return reset;
 }

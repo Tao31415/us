@@ -123,6 +123,8 @@ const srcsetOf = (photo: (typeof photos)[number]) =>
               data-pswp
               data-pswp-width={photo.width}
               data-pswp-height={photo.height}
+              data-date={photo.date}
+              data-alt={photo.alt}
               data-caption={photo.caption ?? ''}
             >
               <img

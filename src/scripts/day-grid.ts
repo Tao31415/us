@@ -4,7 +4,7 @@ import { photoPreviewObserver } from './photo-preview.ts';
 
 // PhotoSwipe 在打开时枚举整组链接。先给所有照片预留正确比例和可访问的入口，
 // 再逐帧补齐图片与图注。这样双列平衡和直达末张的位置都不随批次变化。
-function createEntry(photo: DayPhoto, index: number, total: number) {
+function createEntry(photo: DayPhoto, date: string, index: number, total: number) {
   const figure = document.createElement('figure');
   figure.className = 'day-photo';
   const link = document.createElement('a');
@@ -16,6 +16,9 @@ function createEntry(photo: DayPhoto, index: number, total: number) {
       .join('，'),
   );
   link.dataset.photoId = photo.id;
+  link.dataset.album = photo.album;
+  link.dataset.date = date;
+  if (photo.alt) link.dataset.alt = photo.alt;
   link.dataset.pswp = '';
   link.dataset.pswpWidth = String(photo.width);
   link.dataset.pswpHeight = String(photo.height);
@@ -33,7 +36,7 @@ function renderImage({ figure, link }: ReturnType<typeof createEntry>, photo: Da
   img.style.aspectRatio = link.style.aspectRatio;
   img.loading = 'lazy';
   img.decoding = 'async';
-  img.alt = photo.alt;
+  img.alt = photo.alt || photo.caption;
   img.dataset.preview = photo.placeholder;
   link.append(img);
   if (photo.caption) {
@@ -52,7 +55,7 @@ export function mountDayGrid(
   updateProgress: (index: number) => void,
   photoId?: string,
 ) {
-  const entries = items.map((photo, i) => createEntry(photo, i, items.length));
+  const entries = items.map((photo, i) => createEntry(photo, date, i, items.length));
   const figures = entries.map(({ figure }) => figure);
   grid.replaceChildren(...figures);
   const position = trackDayPosition(dialog, grid, date, updateProgress);

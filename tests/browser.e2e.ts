@@ -44,7 +44,10 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   errors = [];
-  page = await browser.newPage({ baseURL: server.url.href, reducedMotion: 'reduce' });
+  await openPage();
+});
+async function openPage(hasTouch = false) {
+  page = await browser.newPage({ baseURL: server.url.href, reducedMotion: 'reduce', hasTouch });
   page.setDefaultTimeout(7000);
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('response', (res) => {
@@ -53,7 +56,7 @@ beforeEach(async () => {
   await page.addInitScript(() => {
     localStorage.setItem('us:player-prefs', JSON.stringify({ autoplay: false }));
   });
-});
+}
 afterEach(async () => {
   await page?.close();
   expect(errors).toEqual([]);
@@ -279,8 +282,10 @@ test('只有一张照片的相册仍能点击大图，打开对应照片并返�
   const src = await slide.getAttribute('data-large');
   await page.locator('.detail__hero').click();
   await checkLightbox(src);
+  expect(await page.locator('.pswp__button--arrow:visible').count()).toBe(0);
+  expect(await page.locator('.pswp__counter').innerText()).toBe('1 / 1');
   await page.keyboard.press('Escape');
-  await page.locator('.pswp').waitFor({ state: 'hidden' });
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
   expect(new URL(page.url()).pathname).toContain('/us/albums/');
 });
 
@@ -638,6 +643,380 @@ async function waitForViewer() {
   await page.waitForFunction(() => window.pswp?.opener.isOpen);
 }
 
+async function turnPhoto(index: number, key = 'ArrowRight') {
+  await page.keyboard.press(key);
+  await page.waitForFunction(
+    (i) => window.pswp?.currIndex === i && !window.pswp.mainScroll.isShifted(),
+    index,
+  );
+}
+
+async function albumFocus() {
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  return page.evaluate(() => {
+    const focused = document.activeElement ?? document.body;
+    const rect = focused.getBoundingClientRect();
+    const links = [...document.querySelectorAll('#album-photos a[data-pswp]')];
+    return {
+      index: focused.matches('.detail__open') ? 'hero' : links.indexOf(focused),
+      visible: rect.bottom > 110 && rect.top < innerHeight,
+    };
+  });
+}
+
+async function openAlbumViewer(touch = false, motion = false) {
+  if (touch) {
+    await page.close();
+    await openPage(true);
+  }
+  if (motion) await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/us/albums/${multiPhotoAlbum?.slug}/`);
+  await page.locator('.detail__open').click();
+  await waitForViewer();
+}
+
+async function checkControls(visible: boolean) {
+  await page.waitForFunction(
+    (show) => document.querySelector('.pswp')?.classList.contains('pswp--ui-visible') === show,
+    visible,
+    { timeout: 2000 },
+  );
+  const bar = page.locator('.pswp__top-bar');
+  await bar.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+  expect(await bar.evaluate((el) => getComputedStyle(el).opacity)).toBe(visible ? '1' : '0');
+  const hit = await page.locator('.pswp__button--back').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  expect(hit).toBe(visible);
+  if (!visible) {
+    expect(await page.locator('.pswp').getByRole('button').count()).toBe(0);
+    expect(
+      await page.locator('.pswp__button').evaluateAll((buttons) =>
+        buttons.some((button) => {
+          (button as HTMLElement).focus();
+          return button === document.activeElement;
+        }),
+      ),
+    ).toBe(false);
+  }
+}
+
+for (const touch of [true, false]) {
+  test.skipIf(!multiPhotoAlbum)(
+    `沉浸看图 · ${touch ? '触屏' : '鼠标'}单击收放、双击缩放与还原、转屏后找回返回按钮`,
+    async () => {
+      await openAlbumViewer(touch, touch);
+      const press = () => (touch ? page.touchscreen.tap(195, 422) : page.mouse.click(195, 422));
+      await checkControls(true);
+      await press();
+      await checkControls(false);
+      for (const zoomed of [true, false]) {
+        if (touch) {
+          await press();
+          await press();
+        } else await page.mouse.dblclick(195, 422);
+        await page.waitForFunction((expected) => {
+          const slide = window.pswp?.currSlide;
+          return (
+            slide &&
+            slide.currZoomLevel > slide.zoomLevels.initial === expected &&
+            !window.pswp?.animations.activeAnimations.length
+          );
+        }, zoomed);
+        await checkControls(false);
+      }
+      await page.setViewportSize({ width: 915, height: 412 });
+      await page.waitForFunction(() => window.pswp?.viewportSize.x === innerWidth);
+      await checkControls(false);
+      // 隐藏后点原按钮的位置应恢复控件，不能误触返回。
+      const back = page.locator('.pswp__button--back');
+      const { x, y } = await back.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+      if (touch) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      await checkControls(true);
+      await back.click();
+      expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    },
+  );
+}
+
+test.skipIf(!multiPhotoAlbum)('沉浸看图 · 收起后双指缩放、横滑翻页和下拉关闭', async () => {
+  await openAlbumViewer(true);
+  const start = await page.evaluate(() => window.pswp?.currIndex ?? -1);
+  await page.touchscreen.tap(195, 422);
+  await checkControls(false);
+  // Playwright 的 touchscreen 只提供轻触。在真实命中位置按帧派发两根手指的指针序列，
+  // 由 PhotoSwipe 自行判定缩放、翻页和下拉，不调用它的手势处理函数。
+  async function gesture(points: number[][][]) {
+    await page.evaluate(async (frames) => {
+      const target = document.elementFromPoint(frames[0][0][0], frames[0][0][1]);
+      if (!target?.closest('.pswp__container')) throw Error('手势未命中照片');
+      const send = (type: string, points: number[][]) => {
+        for (const [i, [clientX, clientY]] of points.entries())
+          target.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              clientX,
+              clientY,
+              pointerType: 'touch',
+              pointerId: i + 1,
+              isPrimary: i === 0,
+            }),
+          );
+      };
+      send('pointerdown', frames[0]);
+      for (const frame of frames.slice(1)) {
+        send('pointermove', frame);
+        await new Promise(requestAnimationFrame);
+      }
+      send('pointerup', frames[frames.length - 1]);
+    }, points);
+  }
+  await gesture(
+    [35, 42, 60, 78, 100].map((d) => [
+      [195 - d, 422],
+      [195 + d, 422],
+    ]),
+  );
+  await page.waitForFunction(() => {
+    const slide = window.pswp?.currSlide;
+    return (
+      slide &&
+      slide.currZoomLevel > slide.zoomLevels.initial * 1.5 &&
+      !window.pswp?.animations.activeAnimations.length
+    );
+  });
+  await checkControls(false);
+  await page.keyboard.press('z');
+  await page.waitForFunction(() => !window.pswp?.element?.classList.contains('pswp--zoomed-in'));
+  await gesture([342, 306, 245, 165, 94, 40].map((x) => [[x, 422]]));
+  await page.waitForFunction(
+    (i) => window.pswp?.currIndex === i && !window.pswp.mainScroll.isShifted(),
+    (start + 1) % (await page.locator('#album-photos a').count()),
+  );
+  await checkControls(false);
+  await gesture([140, 170, 280, 430, 600, 740].map((y) => [[195, y]]));
+  expect((await albumFocus()).visible).toBe(true);
+});
+
+test.skipIf(!multiPhotoAlbum)(
+  '沉浸看图 · 快速转到播放器不被迟到的单击抢焦点，Tab 离开后收起面板',
+  async () => {
+    await page.clock.install();
+    await openAlbumViewer();
+    await page.mouse.click(195, 422);
+    const toggle = page.locator('.player-toggle');
+    await toggle.click();
+    await page.clock.fastForward(500);
+    expect(await toggle.evaluate((el) => el.matches(':focus'))).toBe(true);
+    await checkControls(true);
+    await page.keyboard.press('Shift+Tab');
+    expect(await page.locator('.pswp__button--arrow--next:focus').count()).toBe(1);
+    expect(await page.locator('.player-panel').isHidden()).toBe(true);
+    await toggle.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    expect(await toggle.evaluate((el) => el.matches(':focus'))).toBe(true);
+    expect(await page.locator('.player-panel').isHidden()).toBe(true);
+  },
+);
+
+test.skipIf(!multiPhotoAlbum)(
+  '沉浸看图 · 开场结束不抢回已经移到返回按钮或播放器的焦点',
+  async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(`/us/albums/${multiPhotoAlbum?.slug}/`);
+    for (const player of [false, true]) {
+      await page.locator('.detail__open').press('Enter');
+      await page.waitForFunction(
+        () => window.pswp?.opener.isOpening && !!document.querySelector('.pswp--ui-visible'),
+      );
+      if (player) await page.locator('.player-toggle').click();
+      else await page.keyboard.press('Tab');
+      const control = page.locator(player ? '.player-toggle' : '.pswp__button--back');
+      expect(await control.evaluate((el) => el.matches(':focus'))).toBe(true);
+      await waitForViewer();
+      expect(await control.evaluate((el) => el.matches(':focus'))).toBe(true);
+      if (player) {
+        expect(await page.locator('.player-panel').isVisible()).toBe(true);
+        await page.keyboard.press('Escape');
+        expect(await page.locator('.player-panel').isVisible()).toBe(false);
+      }
+      await page.keyboard.press('Escape');
+      expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    }
+  },
+);
+
+test.skipIf(!multiPhotoAlbum)('沉浸看图 · Tab 恢复工具栏，播放器独立操作后回车退出', async () => {
+  await openAlbumViewer();
+  await page.mouse.click(195, 422);
+  await checkControls(false);
+  const top = await page.evaluate(() => scrollY);
+  await page.keyboard.press('PageDown');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe(
+    'hidden',
+  );
+  await page.keyboard.press('Tab');
+  const back = page.locator('.pswp__button--back');
+  expect(await back.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+  await checkControls(true);
+  await page.keyboard.press('Shift+Tab');
+  expect(await page.locator('.player-toggle:focus').count()).toBe(1);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => Number.isFinite(document.querySelector('audio')?.duration));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  expect(await page.locator('[data-play]:focus').count()).toBe(1);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0);
+  const before = await page.evaluate(() => window.pswp?.currIndex);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
+  expect(await page.evaluate(() => window.pswp?.currIndex)).toBe(before);
+  expect(await page.evaluate(() => document.querySelector('audio')?.currentTime)).toBeGreaterThan(
+    4,
+  );
+  await page.keyboard.press('Escape');
+  expect(await page.locator('.player-panel').isVisible()).toBe(false);
+  await page.keyboard.press('Tab');
+  expect(await back.evaluate((el) => el.matches(':focus'))).toBe(true);
+  expect(await page.evaluate(() => scrollY)).toBe(top);
+  await page.keyboard.press('Enter');
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).not.toBe(
+    'hidden',
+  );
+  expect(await page.evaluate(() => document.querySelector('audio')?.paused)).toBe(false);
+});
+
+test.skipIf(!multiPhotoAlbum)(
+  '沉浸看图 · 打断开场仍显示控件，开场中点返回或按 Esc 不丢失退出操作',
+  async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(`/us/albums/${multiPhotoAlbum?.slug}/`);
+    const hero = page.locator('.detail__open');
+    await hero.click();
+    await page.waitForFunction(
+      () => window.pswp?.opener.isOpening && window.pswp.animations.activeAnimations.length,
+    );
+    await page.evaluate(() => {
+      // 模拟缩放转场被中断时丢失开场显示标记。
+      window.pswp?.element?.classList.remove('pswp--ui-visible');
+      window.pswp?.animations.stopAll();
+    });
+    await waitForViewer();
+    await checkControls(true);
+    await page.locator('.pswp__button--back').click();
+    expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    for (const key of ['Enter', 'Escape']) {
+      await hero.press('Enter');
+      await page.waitForFunction(() => window.pswp?.opener.isOpening);
+      if (key === 'Enter') await page.keyboard.press('Tab');
+      await page.keyboard.press(key);
+      expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    }
+  },
+);
+
+test.skipIf(!bigAlbum)('相册连续翻图后 Esc 定位到最后一张，再次打开未翻图保持原位', async () => {
+  if (!bigAlbum) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  const links = page.locator('#album-photos a[data-pswp]');
+  const order = () => links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('href')));
+  const before = await order();
+  // 随机排序后，起点和终点都需要有可见网格入口。
+  const start = (await links.nth(1).isVisible()) && (await links.nth(7).isVisible()) ? 1 : 2;
+  const end = start + 6;
+  await links.nth(start).press('Enter');
+  await waitForViewer();
+  for (let i = start + 1; i <= end; i++) await turnPhoto(i);
+  await checkLightbox(before[end]);
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: end, visible: true });
+  const after = await order();
+  expect(after.length).toBe(before.length);
+  expect(after.every((src, i) => src === before[i])).toBe(true);
+  const top = await page.evaluate(() => scrollY);
+  await page.keyboard.press('Enter');
+  await checkLightbox(before[end]);
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: end, visible: true });
+  expect(await page.evaluate(() => scrollY)).toBe(top);
+});
+
+test.skipIf(!bigAlbum)('相册首尾循环后转屏，下拉关闭并转回竖屏仍定位最后查看的照片', async () => {
+  if (!bigAlbum) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  const links = page.locator('#album-photos a[data-pswp]');
+  const last = (await links.count()) - 1;
+  const end = (await links.last().isVisible()) ? last : 0;
+  const start = links.nth(last - end);
+  await ((await start.isVisible()) ? start : page.locator('.detail__open')).press('Enter');
+  await waitForViewer();
+  await turnPhoto(end, end === last ? 'ArrowLeft' : 'ArrowRight');
+  await checkLightbox(await links.nth(end).getAttribute('href'));
+  await page.setViewportSize({ width: 915, height: 412 });
+  await page.waitForFunction(() => window.pswp?.viewportSize.x === innerWidth);
+  await page.mouse.move(455, 118);
+  await page.mouse.down();
+  await page.mouse.move(455, 398, { steps: 14 });
+  // PhotoSwipe 按动画帧采样拖动，等背景实际变淡再松手。
+  await page.waitForFunction(() => (window.pswp?.bgOpacity ?? 1) < 0.6);
+  await page.mouse.up();
+  expect(await albumFocus()).toEqual({ index: end, visible: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(await albumFocus()).toEqual({ index: end, visible: true });
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await page.waitForFunction(() => scrollY === 0);
+  await page.setViewportSize({ width: 915, height: 412 });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test.skipIf(!bigAlbum)('轮播已前进时翻回隐藏封面，返回按钮恢复对应首图并可重新打开', async () => {
+  if (!bigAlbum) return;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  const hero = page.locator('.detail__hero-slide.is-active');
+  const initial = await hero.getAttribute('data-large');
+  const links = page.locator('#album-photos a[data-pswp]');
+  const cover = await links.evaluateAll((nodes) =>
+    nodes.findIndex((a) => !a.getClientRects().length),
+  );
+  expect(cover).toBeGreaterThanOrEqual(0);
+  await page.locator('.detail__nav a').first().hover();
+  await page.clock.fastForward(
+    Number(await page.locator('.detail__hero').getAttribute('data-interval')),
+  );
+  expect((await hero.getAttribute('data-large')) === initial).toBe(false);
+  await links.nth((cover + 1) % bigAlbum.photos.length).press('Enter');
+  await waitForViewer();
+  await turnPhoto(cover, 'ArrowLeft');
+  await page.locator('.pswp__button--back').click();
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  expect((await hero.getAttribute('data-large')) === initial).toBe(true);
+  expect(await links.nth(cover).isHidden()).toBe(true);
+  await page.keyboard.press('Enter');
+  await checkLightbox(initial);
+});
+
 async function waitForTransition() {
   await page.waitForFunction(() => !document.documentElement.hasAttribute('data-astro-transition'));
 }
@@ -788,14 +1167,47 @@ test.skipIf(!multiPhotoAlbum)('看图时停止轮播，切换照片后没有原�
   const interval = Number(await page.locator('.detail__hero').getAttribute('data-interval'));
   await page.clock.fastForward(interval);
   expect(await initial.getAttribute('data-photo')).toBe(photo);
+  const index = await page.evaluate(() => window.pswp?.currIndex ?? -1);
   await page.locator('.pswp__button--back').click();
-  await page.locator('.pswp').waitFor({ state: 'detached' });
-  // 关闭后首图可能同时保留焦点和悬停。两者都离开后才应恢复轮播。
+  expect(await albumFocus()).toEqual({ index, visible: true });
+  // 翻图后落在网格。滚回首图，焦点和指针都移到导航时才应恢复轮播。
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   const returnLink = page.locator('.detail__nav a').first();
   await returnLink.hover();
   await returnLink.focus();
   await page.clock.fastForward(interval);
-  expect(await initial.getAttribute('data-photo')).not.toBe(photo);
+  expect((await initial.getAttribute('data-photo')) === photo).toBe(false);
+});
+
+test.skipIf(!bigAlbum)('灯箱关闭动画中后退，旧相册不再抢回焦点', async () => {
+  if (!bigAlbum) return;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await home();
+  await page.locator(`.album-card[data-slug="${bigAlbum.slug}"]`).click();
+  await page.locator('.detail__open').waitFor();
+  await waitForTransition();
+  const link = page.locator('.detail__item:not([hidden]) a').nth(5);
+  await link.press('Enter');
+  await waitForViewer();
+  const refocused = await page.evaluateHandle(() => {
+    const record = { returned: false };
+    const gallery = document.querySelector('#album-gallery');
+    document.addEventListener(
+      'astro:before-preparation',
+      () => {
+        gallery?.addEventListener('focusin', () => {
+          record.returned = true;
+        });
+      },
+      { once: true },
+    );
+    return record;
+  });
+  await page.keyboard.press('Escape');
+  await page.goBack();
+  await page.locator('.hero.is-enhanced').waitFor();
+  await waitForTransition();
+  expect(await refocused.evaluate((record) => record.returned)).toBe(false);
 });
 
 for (const early of [true, false]) {
@@ -812,6 +1224,8 @@ for (const early of [true, false]) {
     await enter();
     if (early) await page.waitForFunction(() => window.pswp?.opener.isOpening);
     else await waitForViewer();
+    await page.goBack();
+    expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
     await page.goBack();
     await page.locator('.hero.is-enhanced').waitFor();
     await waitForTransition();
@@ -1076,7 +1490,7 @@ test('手机焦点同时作用于占位和清晰图，桌面沿用原构图', as
   }
 });
 
-test.skipIf(!bigAlbum)('总览中刚查看的右栏照片在切回大图后仍可见', async () => {
+test.skipIf(!bigAlbum)('总览中翻到的右栏照片在切回大图后仍可见', async () => {
   if (!bigAlbum) return;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/us/albums/${bigAlbum.slug}/`);
@@ -1084,19 +1498,26 @@ test.skipIf(!bigAlbum)('总览中刚查看的右栏照片在切回大图后仍�
   await page.evaluate(() =>
     scrollTo({ top: document.documentElement.scrollHeight / 2, behavior: 'instant' }),
   );
-  const photos = page.locator('.detail__item:not([hidden]) a');
+  const photos = page.locator('#album-photos a[data-pswp]');
   const index = await photos.evaluateAll((links) =>
-    links.findIndex((link) => {
+    links.findIndex((link, i) => {
       const rect = link.getBoundingClientRect();
-      return rect.x > innerWidth / 2 && rect.top < innerHeight - 100 && rect.bottom > 180;
+      return (
+        links[i - 1]?.getClientRects().length &&
+        rect.x > innerWidth / 2 &&
+        rect.top < innerHeight - 100 &&
+        rect.bottom > 180
+      );
     }),
   );
   expect(index).toBeGreaterThanOrEqual(0);
   const chosen = photos.nth(index);
-  await chosen.click();
+  await photos.nth(index - 1).click();
+  await waitForViewer();
+  await turnPhoto(index);
   await checkLightbox(await chosen.getAttribute('href'));
   await page.keyboard.press('Escape');
-  await page.locator('.pswp').waitFor({ state: 'detached' });
+  expect(await albumFocus()).toEqual({ index, visible: true });
   await page.getByRole('button', { name: '大图', exact: true }).click();
   expect(
     await chosen.evaluate((link) => {
@@ -1111,6 +1532,615 @@ const calendarMonths = [...new Set(calendarDates.map((date) => date.slice(0, 7))
 const lastDate = calendarDates.at(-1) ?? '';
 const photoModule = /\/photoswipe[^/]*\.js(?:\?.*)?$/;
 
+function albumAddress(slug: string, file: string, viewer = true) {
+  const url = new URL(`/us/albums/${encodeURIComponent(slug)}/`, server.url);
+  url.searchParams.set('photo', file);
+  if (viewer) url.searchParams.set('view', '1');
+  return url;
+}
+
+test.skipIf(!multiPhotoAlbum)('相册单张分享 · 普通封面只选首图，失效直达不加载灯箱', async () => {
+  if (!multiPhotoAlbum) return;
+  const { slug, photos } = multiPhotoAlbum;
+  let requests = 0;
+  page.on('request', (request) => {
+    if (photoModule.test(request.url())) requests++;
+  });
+  const cover = page.locator('.detail__hero-slide.is-active');
+  await page.goto(albumAddress(slug, photos[1].file, false).href);
+  expect((await cover.getAttribute('data-photo')) === photos[1].file).toBe(true);
+  expect(await page.locator('.pswp').count()).toBe(0);
+  for (const file of ['removed+测试&01.jpg', '']) {
+    const url = albumAddress(slug, file);
+    url.searchParams.set('ref', 'test');
+    await page.goto(url.href);
+    await page.locator('#album-gallery[data-pswp-bound]').waitFor();
+    expect(new URL(page.url()).search).toBe('?ref=test');
+    expect(await cover.isVisible()).toBe(true);
+    expect(await page.locator('.pswp').count()).toBe(0);
+  }
+  expect(requests).toBe(0);
+});
+
+test.skipIf(!bigAlbum)('相册单张分享 · 复制当前照片，换序和刷新后直达，仅退一层', async () => {
+  if (!bigAlbum) return;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+  const { slug, photos } = bigAlbum;
+  const entry = albumAddress(slug, photos[1].file, false);
+  entry.searchParams.set('ref', 'home');
+  entry.hash = 'album-photos';
+  await page.goto(entry.href);
+  const links = page.locator('#album-photos a[data-pswp]');
+  const start = (await links.nth(4).isVisible()) ? 4 : 6;
+  const target = links.nth(start + 1);
+  const file = await target.getAttribute('data-photo');
+  if (!file) throw Error('缺少照片标识');
+  const src = await target.getAttribute('href');
+  const expected = albumAddress(slug, file);
+  const order = () => links.evaluateAll((nodes) => nodes.map((a) => a.getAttribute('href')));
+  const before = await order();
+  await links.nth(start).press('Enter');
+  await waitForViewer();
+  await turnPhoto(start + 1);
+  const share = page.getByRole('button', { name: '复制单张照片链接' });
+  expect(await share.count()).toBe(1);
+  await share.click();
+  expect(await page.getByText('已复制单张链接').isVisible()).toBe(true);
+  expect((await page.locator('body').getAttribute('data-copied')) === expected.href).toBe(true);
+  await page.keyboard.press('Escape');
+  await page.waitForURL(entry.href);
+  expect(await albumFocus()).toEqual({ index: start + 1, visible: true });
+  await page.goto('/us/');
+  await page.goto(expected.href);
+  await checkLightbox(src);
+  const length = await page.evaluate(() => history.length);
+  await page.reload();
+  await checkLightbox(src);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  expect((await order()).some((item, i) => item !== before[i])).toBe(true);
+  await page.goBack();
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  expect(page.url() === albumAddress(slug, file, false).href).toBe(true);
+  await page.goForward();
+  await checkLightbox(src);
+  await page.locator('.pswp__button--back').click();
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  await page.goBack();
+  await page.locator('.hero.is-enhanced').waitFor();
+});
+
+test.skipIf(!bigAlbum)(
+  '相册单张分享 · 翻页替换本层，后退前进保留网格、焦点和路由状态',
+  async () => {
+    if (!bigAlbum) return;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await home();
+    await page.locator(`.album-card[data-slug="${bigAlbum.slug}"]`).click();
+    await page.locator('.detail__open').waitFor();
+    await waitForTransition();
+    const base = page.url();
+    const state = await page.evaluate(() => {
+      history.replaceState({ ...history.state, other: { retained: true } }, '');
+      return { length: history.length, ...history.state };
+    });
+    const links = page.locator('#album-photos a[data-pswp]');
+    const root = await page.locator('#album-gallery').elementHandle();
+    const start = (await links.nth(8).isVisible()) ? 8 : 10;
+    const end = (await links.nth(start + 3).isVisible()) ? start + 3 : start + 4;
+    const src = await links.nth(end).getAttribute('href');
+    const file = await links.nth(end).getAttribute('data-photo');
+    await links.nth(start).press('Enter');
+    await waitForViewer();
+    for (let i = start + 1; i <= end; i++) await turnPhoto(i);
+    expect(await page.evaluate(() => ({ length: history.length, ...history.state }))).toMatchObject(
+      {
+        ...state,
+        length: state.length + 1,
+      },
+    );
+    const url = new URL(page.url());
+    expect(url.searchParams.get('view')).toBe('1');
+    expect(url.searchParams.get('photo') === file).toBe(true);
+    await page.goBack();
+    expect(await albumFocus()).toEqual({ index: end, visible: true });
+    expect(page.url() === base).toBe(true);
+    expect(await page.evaluate(() => history.state)).toMatchObject({ other: { retained: true } });
+    const top = await page.evaluate(() => scrollY);
+    await page.goForward();
+    await checkLightbox(src);
+    expect(await root?.evaluate((el) => el.isConnected)).toBe(true);
+    await page.keyboard.press('Escape');
+    expect(await albumFocus()).toEqual({ index: end, visible: true });
+    expect(await page.evaluate(() => scrollY)).toBe(top);
+    await page.goBack();
+    await page.locator('.hero.is-enhanced').waitFor();
+    await page.goForward();
+    await page.locator('.detail__open').waitFor();
+    await waitForTransition();
+    expect(await page.locator('.pswp').count()).toBe(0);
+    await page.goForward();
+    await checkLightbox(src);
+  },
+);
+
+test.skipIf(!multiPhotoAlbum)('相册单张分享 · 手动复制框选中链接，Esc 只收起输入框', async () => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', { value: undefined }),
+  );
+  await openAlbumViewer();
+  const button = page.getByRole('button', { name: '复制单张照片链接' });
+  expect(await button.count()).toBe(1);
+  await button.press('Enter');
+  const field = page.getByLabel('单张照片链接', { exact: true });
+  expect((await field.inputValue()) === page.url()).toBe(true);
+  expect(
+    await field.evaluate(
+      (el: HTMLInputElement) =>
+        el.matches(':focus') &&
+        el.readOnly &&
+        el.selectionStart === 0 &&
+        el.selectionEnd === el.value.length,
+    ),
+  ).toBe(true);
+  const url = page.url();
+  await field.press('ArrowLeft');
+  expect(page.url() === url).toBe(true);
+  await page.keyboard.press('Escape');
+  expect(await field.isVisible()).toBe(false);
+  expect(await button.evaluate((el) => el.matches(':focus'))).toBe(true);
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+});
+
+test.skipIf(!multiPhotoAlbum)('相册单张分享 · 直达等待时后退取消，前进恢复原图', async () => {
+  if (!multiPhotoAlbum) return;
+  const { slug, photos } = multiPhotoAlbum;
+  const release = await holdPhotos(photoModule);
+  try {
+    await page.goto(albumAddress(slug, photos[1].file).href, { waitUntil: 'domcontentloaded' });
+    const cancel = page.getByRole('button', { name: '取消打开' });
+    await cancel.waitFor({ timeout: 2200 });
+    const src = await page.locator('.detail__hero-slide.is-active').getAttribute('data-large');
+    // WebKit 的 load 仍在等被拦截的动态模块，只等历史导航提交。
+    await page.goBack({ waitUntil: 'commit' });
+    await cancel.waitFor({ state: 'detached' });
+    await finishModule(release);
+    expect(await page.locator('.pswp').count()).toBe(0);
+    expect(new URL(page.url()).searchParams.has('view')).toBe(false);
+    expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    await page.goForward();
+    await checkLightbox(src);
+  } finally {
+    release();
+  }
+});
+
+test.skipIf(!multiPhotoAlbum)('相册单张分享 · 模块失败退回相册，重试原照片可正常退出', async () => {
+  if (!multiPhotoAlbum) return;
+  const { slug, photos } = multiPhotoAlbum;
+  const file = photos[0].file;
+  await page.route(photoModule, (route) => route.abort(), { times: 1 });
+  await page.goto(albumAddress(slug, file).href);
+  const retry = page.getByRole('button', { name: '重试打开' });
+  await retry.waitFor({ timeout: 2200 });
+  await page.waitForURL(albumAddress(slug, file, false).href);
+  await retry.click();
+  await checkLightbox(`/us/${photoMedia(slug, file)?.large}`);
+  await page.goBack();
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+});
+
+test.skipIf(!multiPhotoAlbum)('相册单张分享 · 开场时后退再前进，不被旧动画关闭', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(`/us/albums/${multiPhotoAlbum?.slug}/`);
+  const hero = page.locator('.detail__open');
+  const src = await page.locator('.is-active.detail__hero-slide').getAttribute('data-large');
+  await hero.press('Enter');
+  await page.waitForFunction(() => window.pswp?.opener.isOpening);
+  expect(new URL(page.url()).searchParams.get('view')).toBe('1');
+  const original = await page.locator('.pswp').elementHandle();
+  await page.goBack();
+  await page.goForward();
+  await page.waitForFunction((node) => !node?.isConnected, original);
+  await checkLightbox(src);
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+});
+
+test.skipIf(!bigAlbum)('相册单张分享 · 文件名特殊字符原样往返，网格刷新保留原封面', async () => {
+  if (!bigAlbum) return;
+  const { slug, photos } = bigAlbum;
+  const file = '夏日 ＆ 海+01#50%&"?.jpg';
+  await page.addInitScript(
+    ({ old, file }) => {
+      document.addEventListener('readystatechange', () => {
+        if (document.readyState !== 'interactive') return;
+        for (const el of document.querySelectorAll<HTMLElement>('#album-gallery [data-photo]')) {
+          if (el.dataset.photo === old) el.dataset.photo = file;
+        }
+      });
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    },
+    { old: photos[1].file, file },
+  );
+  const base = albumAddress(slug, photos[0].file, false);
+  await page.goto(base.href);
+  const src = `/us/${photoMedia(slug, photos[1].file)?.large}`;
+  const target = page.locator(`#album-photos a[href="${src}"]`);
+  await target.press('Enter');
+  await checkLightbox(src);
+  await page.locator('.pswp__button--copy-photo').click();
+  const address = await page.getByLabel('单张照片链接', { exact: true }).inputValue();
+  expect(address).toBe(albumAddress(slug, file).href);
+  await page.reload();
+  await checkLightbox(src);
+  expect(
+    (await page.locator('.detail__hero-slide.is-active').getAttribute('data-photo')) ===
+      photos[0].file,
+  ).toBe(true);
+  await page.goBack();
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  expect(page.url() === base.href).toBe(true);
+  expect(await target.evaluate((el) => el.matches(':focus'))).toBe(true);
+  await page.goto('/us/');
+  await page.goto(address);
+  await checkLightbox(src);
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+});
+
+test.skipIf(!multiPhotoAlbum)(
+  '相册单张分享 · 信息展开或翻页后过期的剪贴板请求不会抢走焦点',
+  async () => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: () =>
+            new Promise((_, reject) => {
+              document.addEventListener('deny-copy', () => reject(Error('denied')), { once: true });
+            }),
+        },
+      });
+    });
+    await openAlbumViewer();
+    const copy = page.locator('.pswp__button--copy-photo');
+    await copy.press('Enter');
+    await infoButton().press('Enter');
+    await page.evaluate(() => document.dispatchEvent(new Event('deny-copy')));
+    expect(await page.locator('.calendar-share').isHidden()).toBe(true);
+    expect(await infoPanel().evaluate((el) => el.matches(':focus'))).toBe(true);
+    await copy.press('Enter');
+    const index = await page.evaluate(() => window.pswp?.currIndex ?? -1);
+    await turnPhoto((index + 1) % (await page.locator('#album-photos a').count()));
+    await page.evaluate(() => document.dispatchEvent(new Event('deny-copy')));
+    expect(await page.locator('.calendar-share').isHidden()).toBe(true);
+    expect(await copy.evaluate((el) => el.matches(':focus'))).toBe(true);
+  },
+);
+
+const datedAlbum = albums.find(
+  (a) => a.photos.length > 1 && a.photos.every((photo) => photoMedia(a.slug, photo.file)?.date),
+);
+test.skipIf(!datedAlbum)(
+  '相册单张分享 · 从轮播进入拍摄日再后退，缩放起点仍是原来那一张',
+  async () => {
+    if (!datedAlbum) return;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.clock.install();
+    const { slug, photos } = datedAlbum;
+    await page.goto(albumAddress(slug, photos[0].file, false).href);
+    const active = page.locator('.detail__hero-slide.is-active');
+    await page.locator('.detail__nav a').first().hover();
+    await page.clock.fastForward(
+      Number(await page.locator('.detail__hero').getAttribute('data-interval')),
+    );
+    const file = await active.getAttribute('data-photo');
+    expect(file === photos[0].file).toBe(false);
+    const src = await active.getAttribute('data-large');
+    await page.locator('.detail__open').press('Enter');
+    await waitForViewer();
+    await infoButton().click();
+    await infoPanel().getByRole('link', { name: '查看当日照片' }).click();
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    await waitForTransition();
+    await page.goBack();
+    await page.locator('#calendar-dialog[open]').waitFor();
+    await page.goBack();
+    await page.locator('#calendar-dialog').waitFor({ state: 'hidden' });
+    await page.goBack();
+    await waitForViewer();
+    await checkLightbox(src);
+    expect((await active.getAttribute('data-photo')) === file).toBe(true);
+    expect(
+      (await page.locator('.detail__item[hidden] a').getAttribute('data-photo')) === photos[0].file,
+    ).toBe(true);
+    await page.keyboard.press('Escape');
+    expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    expect((await active.getAttribute('data-photo')) === file).toBe(true);
+  },
+);
+
+async function finishModule(release: () => void) {
+  const response = page.waitForResponse(photoModule);
+  release();
+  await (await response).finished();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+test.skipIf(!multiPhotoAlbum)(
+  '相册慢网等待时 Esc 可立即取消，模块到达不再弹出，仍能重新打开',
+  async () => {
+    if (!multiPhotoAlbum) return;
+    const release = await holdPhotos(photoModule);
+    try {
+      await page.goto(`/us/albums/${multiPhotoAlbum.slug}/`);
+      const button = page.locator('.detail__open');
+      const pending = page.waitForRequest(photoModule);
+      await button.press('Enter');
+      await pending;
+      await page.keyboard.press('Escape');
+      await finishModule(release);
+      expect(await page.locator('.pswp').count()).toBe(0);
+      expect(await button.evaluate((el) => el.matches(':focus'))).toBe(true);
+      await page.keyboard.press('Enter');
+      await checkLightbox(
+        await page.locator('.detail__hero-slide.is-active').getAttribute('data-large'),
+      );
+    } finally {
+      release();
+    }
+  },
+);
+
+test.skipIf(!bigAlbum)(
+  '相册慢网显示取消入口，取消后改选网格再点首图仅打开最后一次选择',
+  async () => {
+    if (!bigAlbum) return;
+    const release = await holdPhotos(photoModule);
+    try {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.goto(`/us/albums/${bigAlbum.slug}/`);
+      const grid = page.locator('.detail__item:not([hidden]) a');
+      const hero = page.locator('.detail__open');
+      await grid.nth(1).press('Enter');
+      const cancel = page.getByRole('button', { name: '取消打开' });
+      await cancel.waitFor({ timeout: 2500 });
+      await cancel.click();
+      expect(await grid.nth(1).evaluate((el) => el.matches(':focus'))).toBe(true);
+      expect(await cancel.count()).toBe(0);
+      await grid.nth(2).click();
+      await hero.click();
+      await finishModule(release);
+      await checkLightbox(
+        await page.locator('.detail__hero-slide.is-active').getAttribute('data-large'),
+      );
+      expect(await page.locator('.pswp').count()).toBe(1);
+      expect(await cancel.count()).toBe(0);
+    } finally {
+      release();
+    }
+  },
+);
+
+test.skipIf(albums.length < 2)('等待灯箱模块时后退保留首页位置，前进后可重新看图', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const release = await holdPhotos(photoModule);
+  try {
+    await home();
+    const last = page.locator('.album-card').last();
+    await last.evaluate((el) =>
+      el.scrollIntoView({ block: 'center', inline: 'end', behavior: 'instant' }),
+    );
+    const position = () => page.locator('#album-grid').evaluate((el) => [scrollY, el.scrollLeft]);
+    const before = await position();
+    const rect = await last.boundingBox();
+    if (!rect) throw Error('缺少相册入口');
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.locator('.detail__open').waitFor();
+    await waitForTransition();
+    const pending = page.waitForRequest(photoModule);
+    await page.locator('.detail__open').press('Enter');
+    await pending;
+    await page.goBack();
+    await page.locator('.hero.is-enhanced').waitFor();
+    await waitForTransition();
+    await finishModule(release);
+    expect(await position()).toEqual(before);
+    expect(await page.locator('.pswp, .lightbox-notice').count()).toBe(0);
+    await page.goForward();
+    await page.locator('.detail__open').waitFor();
+    await waitForTransition();
+    await page.locator('.detail__open').click();
+    await checkLightbox(
+      await page.locator('.detail__hero-slide.is-active').getAttribute('data-large'),
+    );
+    await page.goBack();
+    expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    await page.goBack();
+    await page.locator('.hero.is-enhanced').waitFor();
+    await waitForTransition();
+    expect(await position()).toEqual(before);
+  } finally {
+    release();
+  }
+});
+
+for (const entry of ['首图', '网格']) {
+  test.skipIf(!bigAlbum)(`相册${entry}模块失败可重试同一张，页面与播放器保持不变`, async () => {
+    if (!bigAlbum) return;
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.clock.install();
+    await page.route(photoModule, (route) => route.abort(), { times: 1 });
+    await page.goto(`/us/albums/${bigAlbum.slug}/`);
+    await play();
+    await page.locator('.player-toggle').press('Escape');
+    const audio = await page.locator('audio').elementHandle();
+    const url = page.url();
+    const isHero = entry === '首图';
+    const target = isHero
+      ? page.locator('.detail__open')
+      : page.locator('.detail__item:not([hidden]) a').nth(3);
+    const active = page.locator('.detail__hero-slide.is-active');
+    const expected = isHero
+      ? await active.getAttribute('data-large')
+      : await target.getAttribute('href');
+    await target.press('Enter');
+    const retry = page.getByRole('button', { name: '重试打开' });
+    await retry.waitFor({ timeout: 2500 });
+    expect(await page.getByText('照片查看器加载失败').isVisible()).toBe(true);
+    expect(page.url()).toBe(url);
+    expect(await target.evaluate((el) => el.matches(':focus'))).toBe(true);
+    if (isHero) {
+      const nav = page.locator('.detail__nav a').first();
+      await nav.focus();
+      await nav.hover();
+      await page.clock.fastForward(
+        Number(await page.locator('.detail__hero').getAttribute('data-interval')),
+      );
+      expect((await active.getAttribute('data-large')) === expected).toBe(false);
+    }
+    await retry.click();
+    await waitForViewer();
+    await checkLightbox(expected);
+    expect(await retry.count()).toBe(0);
+    expect(
+      await page.evaluate(
+        (el) => el === document.querySelector('audio') && !document.querySelector('audio')?.paused,
+        audio,
+      ),
+    ).toBe(true);
+  });
+}
+
+for (const calendar of [false, true]) {
+  test.skipIf(calendar ? !dated.length : !bigAlbum)(
+    `${calendar ? '日历' : '相册'}大图失败保留预览，重复重试只重新请求当前照片`,
+    async () => {
+      if (calendar) await openCalendarDay(busiest);
+      else {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`/us/albums/${bigAlbum?.slug}/`);
+      }
+      await play();
+      await page.locator('.player-toggle').press('Escape');
+      const link = page
+        .locator(calendar ? '#day-photos a' : '.detail__item:not([hidden]) a')
+        .first();
+      await link.scrollIntoViewIfNeeded();
+      await link.locator('img[src]').waitFor();
+      await page.waitForFunction(
+        (el) => {
+          const img = el?.querySelector('img');
+          return img?.complete && img.naturalWidth > 0;
+        },
+        await link.elementHandle(),
+      );
+      const thumb = await link.locator('img').evaluate((img: HTMLImageElement) => img.currentSrc);
+      const src = await link.getAttribute('href');
+      const requests: string[] = [];
+      let allow = false;
+      await page.route(/-large\.webp(?:\?.*)?$/, (route) => {
+        const url = new URL(route.request().url());
+        requests.push(url.pathname);
+        return url.pathname === src && !allow ? route.abort() : route.continue();
+      });
+      await link.press('Enter');
+      await waitForViewer();
+      const original = await page.locator('.pswp').elementHandle();
+      const url = page.url();
+      const retry = page.getByRole('button', { name: '重新加载这张照片' });
+      await retry.waitFor({ timeout: 2500 });
+      expect(await page.locator('.pswp .lightbox-notice [role="status"]').textContent()).toBe(
+        '大图加载失败',
+      );
+      const preview = page.locator('.pswp__item[aria-hidden="false"] img.pswp__img--placeholder');
+      await preview.evaluate(async (img: HTMLImageElement) => img.decode());
+      expect(
+        await preview.evaluate(
+          (img: HTMLImageElement, thumb) => img.src === thumb && img.clientWidth > 0,
+          thumb,
+        ),
+      ).toBe(true);
+      const start = await page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0);
+      const before = requests.length;
+      await retry.click();
+      await retry.waitFor();
+      expect(await preview.isVisible()).toBe(true);
+      allow = true;
+      await retry.press('Enter');
+      await checkLightbox(src);
+      expect(await retry.isVisible()).toBe(false);
+      expect(requests.slice(before).length).toBe(2);
+      expect(requests.slice(before).every((path) => path === src)).toBe(true);
+      expect(page.url()).toBe(url);
+      expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
+      expect(
+        await page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0),
+      ).toBeGreaterThan(start);
+      await page.keyboard.press('Escape');
+      await page.locator('.pswp').waitFor({ state: 'detached' });
+      if (calendar) await page.waitForURL((url) => !url.searchParams.has('photo'));
+      expect(await link.evaluate((el) => el.matches(':focus'))).toBe(true);
+    },
+  );
+}
+
+test.skipIf(!bigAlbum)('相邻大图预取失败不打断看图，切到该张才提示，翻走后收起', async () => {
+  if (!bigAlbum) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  const links = page.locator('#album-photos a[data-pswp]');
+  const start = (await links.nth(4).isVisible()) ? 4 : 6;
+  const path = await links.nth(start + 1).getAttribute('href');
+  const failed = page.waitForEvent('requestfailed', (req) => new URL(req.url()).pathname === path);
+  await page.route(
+    (url) => url.pathname === path,
+    (route) => route.abort(),
+  );
+  await links.nth(start).press('Enter');
+  await waitForViewer();
+  await failed;
+  const retry = page.getByRole('button', { name: '重新加载这张照片' });
+  expect(await retry.isVisible()).toBe(false);
+  await turnPhoto(start + 1);
+  await retry.waitFor();
+  await page.clock.fastForward(1500);
+  const image = page.locator('.pswp__item[aria-hidden="false"] img.pswp__img--placeholder');
+  await image.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await image.isVisible()).toBe(true);
+  await turnPhoto(start, 'ArrowLeft');
+  expect(await retry.isVisible()).toBe(false);
+  await checkLightbox(await links.nth(start).getAttribute('href'));
+  await turnPhoto(start + 1);
+  await retry.waitFor();
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: start + 1, visible: true });
+  const fraction = await links.nth(start + 1).evaluate((link) => {
+    const r = link.getBoundingClientRect();
+    const top =
+      document.querySelector('[data-gallery-mode="album-photos"]')?.getBoundingClientRect()
+        .bottom ?? 0;
+    return (
+      (Math.min(r.bottom, innerHeight) - Math.max(r.top, top)) /
+      Math.min(r.height, innerHeight - top)
+    );
+  });
+  expect(fraction).toBeGreaterThanOrEqual(0.79);
+});
+
 async function openCalendarDay(date = lastDate) {
   await page.setViewportSize({ width: 390, height: 844 });
   await home();
@@ -1120,6 +2150,26 @@ async function openCalendarDay(date = lastDate) {
   await page.locator(`[data-date="${date}"]`).click();
   await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
 }
+
+test.skipIf(!dated.length)('当日照片慢网按 Esc 只取消等待，不关闭当日或多退一层', async () => {
+  const release = await holdPhotos(photoModule);
+  try {
+    await openCalendarDay(busiest);
+    const url = page.url();
+    const link = page.locator('#day-photos a').first();
+    await link.press('Enter');
+    await page.getByRole('button', { name: '取消打开' }).waitFor({ timeout: 2500 });
+    await page.keyboard.press('Escape');
+    await finishModule(release);
+    expect(page.url()).toBe(url);
+    expect(await page.locator('.pswp').count()).toBe(0);
+    expect(await link.evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.goBack();
+    await page.locator('#calendar-dialog[open]').waitFor();
+  } finally {
+    release();
+  }
+});
 
 test.skipIf(!dated.length)(
   '日历慢网退出时取消待打开的大图，即使返回后改选无照片的日期',
@@ -1150,6 +2200,54 @@ test.skipIf(!dated.length)(
     );
     expect(await page.locator('.pswp').count()).toBe(0);
     expect(await page.locator('.day-empty').isVisible()).toBe(true);
+  },
+);
+
+test.skipIf(!dated.length)('日历单图直达遇到模块失败，原位重试后仍逐层后退和前进', async () => {
+  await openCalendarDay(busiest);
+  const last = page.locator('#day-photos a').last();
+  const src = await last.getAttribute('href');
+  const id = await last.getAttribute('data-photo-id');
+  await page.route(photoModule, (route) => route.abort(), { times: 1 });
+  await page.goto(`/us/?date=${busiest}&photo=${id}`);
+  const retry = page.getByRole('button', { name: '重试打开' });
+  await retry.waitFor();
+  await page.waitForURL((url) => !url.searchParams.has('photo'));
+  expect(new URL(page.url()).searchParams.get('date')).toBe(busiest);
+  await retry.click();
+  await checkLightbox(src);
+  await page.goBack();
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  expect(await page.locator('#day-dialog[open]').isVisible()).toBe(true);
+  await page.goForward();
+  await checkLightbox(src);
+  await page.keyboard.press('Escape');
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  await page.waitForURL((url) => !url.searchParams.has('photo'));
+  await page.goBack();
+  await page.locator('#calendar-dialog[open]').waitFor();
+});
+
+test.skipIf(calendarDates.length < 2)(
+  '等待灯箱模块时直接切日不打开旧照片，新日期可继续看图',
+  async () => {
+    const release = await holdPhotos(photoModule);
+    try {
+      await openCalendarDay();
+      const pending = page.waitForRequest(photoModule);
+      await page.locator('#day-photos a').first().click();
+      await pending;
+      await page.locator('[data-day-prev]').click();
+      await page.locator('#day-dialog[aria-busy=false]').waitFor();
+      await finishModule(release);
+      expect(new URL(page.url()).searchParams.get('date')).toBe(calendarDates.at(-2) ?? null);
+      expect(await page.locator('.pswp, .lightbox-notice').count()).toBe(0);
+      const first = page.locator('#day-photos a').first();
+      await first.click();
+      await checkLightbox(await first.getAttribute('href'));
+    } finally {
+      release();
+    }
   },
 );
 
@@ -1255,6 +2353,162 @@ const busiest = calendarDates.reduce(
     dated.filter((p) => p.date === b).length > dated.filter((p) => p.date === a).length ? b : a,
   '',
 );
+
+for (const day of [false, true]) {
+  test.skipIf(day ? dated.filter((p) => p.date === busiest).length < 2 : !bigAlbum)(
+    `看图工具栏 · ${day ? '当日照片' : '相册'}只有一个返回入口，按顺序朗读、缩放和翻页`,
+    async () => {
+      if (day) await openCalendarDay(busiest);
+      else {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`/us/albums/${bigAlbum?.slug}/`);
+      }
+      const links = page.locator(day ? '#day-photos a' : '#album-photos a');
+      const total = await links.count();
+      const start = (await links.first().isVisible()) ? 0 : 1;
+      const link = links.nth(start);
+      const caption = '旅途 <b>图注</b>';
+      await link.evaluate((el, text) => el.setAttribute('data-caption', text), caption);
+      await links.nth(start + 1).evaluate((el) => el.setAttribute('data-caption', '  '));
+      await link.press('Enter');
+      await waitForViewer();
+      const dialog = page.getByRole('dialog', { name: day ? '当日照片大图' : '相册大图' });
+      const backLabel = day ? '返回当日照片' : '返回相册';
+      const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+      expect(await page.locator('.pswp__button--close').count()).toBe(0);
+      expect(await button(backLabel).count()).toBe(1);
+      expect(await button(backLabel).getAttribute('aria-keyshortcuts')).toBe('Escape');
+      expect(await dialog.getByRole('button').count()).toBe(6);
+      expect(await button('复制单张照片链接').count()).toBe(1);
+      expect(await page.locator(day ? '#day-dialog[inert]' : 'main[inert]').count()).toBe(1);
+      const status = dialog.getByRole('status').filter({ hasText: '共' });
+      expect(await status.textContent()).toContain(`第 ${start + 1} 张，共 ${total} 张`);
+      expect(await dialog.locator('.pswp__counter').innerText()).toBe(`${start + 1} / ${total}`);
+      expect(await dialog.getByText(caption, { exact: true }).isVisible()).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await button(backLabel).evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+      await page.keyboard.press('Tab');
+      const zoom = button('放大照片');
+      expect(await zoom.getAttribute('aria-keyshortcuts')).toBe('Z');
+      expect(await zoom.evaluate((el) => el.matches(':focus'))).toBe(true);
+      await page.keyboard.press('Enter');
+      await button('还原照片').waitFor();
+      expect(await page.locator('.pswp--zoomed-in').count()).toBe(1);
+      await page.keyboard.press('Enter');
+      await zoom.waitFor();
+      await page.keyboard.press('Tab');
+      expect(await button('复制单张照片链接').evaluate((el) => el.matches(':focus'))).toBe(true);
+      await page.keyboard.press('Tab');
+      expect(await button('照片信息').evaluate((el) => el.matches(':focus'))).toBe(true);
+      for (const name of ['上一张', '下一张']) {
+        await page.keyboard.press('Tab');
+        expect(await button(name).evaluate((el) => el.matches(':focus'))).toBe(true);
+      }
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((i) => window.pswp?.currIndex === i, start + 1);
+      expect(await status.textContent()).toContain(`第 ${start + 2} 张，共 ${total} 张`);
+      expect(await dialog.locator('.pswp__caption:visible').count()).toBe(0);
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Enter');
+      await dialog.getByText(caption, { exact: true }).waitFor();
+      await button(backLabel).click();
+      await page.locator('.pswp').waitFor({ state: 'detached' });
+      await page.waitForFunction((a) => a === document.activeElement, await link.elementHandle());
+      expect(await link.evaluate((el) => !!el.closest('[inert]'))).toBe(false);
+      if (day) {
+        await page.waitForURL((url) => !url.searchParams.has('photo'));
+        expect(await page.locator('#day-dialog[open]').isVisible()).toBe(true);
+        expect(await page.locator('main[inert]').count()).toBe(1);
+      }
+    },
+  );
+}
+
+for (const motion of ['reduce', 'no-preference'] as const) {
+  test.skipIf(!dated.length)(
+    `看图工具栏 · ${motion} 窄屏、横屏和安全区内控件能命中且互不遮挡`,
+    async () => {
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.addInitScript(() =>
+        Object.defineProperty(navigator, 'clipboard', { value: undefined }),
+      );
+      await openCalendarDay(busiest);
+      const link = page.locator('#day-photos a').first();
+      await link.evaluate((el) => el.setAttribute('data-caption', '旅行图注'.repeat(25)));
+      await link.click();
+      await waitForViewer();
+      await page.locator('.pswp__button--copy-photo').click();
+      await page.locator('.calendar-share input').waitFor();
+      // 同时模拟三位数页码、很长的图注和被浏览器拦截的自动播放。
+      await page.locator('.pswp__counter').evaluate((el) => (el.textContent = '245 / 245'));
+      await page.locator('.player-hint').evaluate((el) => el.removeAttribute('hidden'));
+      for (const info of [false, true]) {
+        if (info) {
+          await infoButton().click();
+          await infoPanel().waitFor();
+        }
+        for (const [width, height] of [
+          [320, 568],
+          [390, 844],
+          [568, 320],
+          [600, 800],
+          [601, 860],
+          [900, 900],
+          [901, 800],
+          [915, 412],
+          [1440, 900],
+        ]) {
+          await page.setViewportSize({ width, height });
+          await page.waitForFunction(() => window.pswp?.viewportSize.x === innerWidth);
+          const failures = await page.evaluate(async () => {
+            const landscape = innerWidth > innerHeight;
+            const side = landscape ? 48 : 0;
+            const top = landscape ? 0 : 40;
+            const bottom = 26;
+            for (const [key, value] of Object.entries({ left: side, right: side, top, bottom }))
+              document.documentElement.style.setProperty(`--viewer-safe-${key}`, `${value}px`);
+            await new Promise(requestAnimationFrame);
+            const nodes = [
+              ...document.querySelectorAll<HTMLElement>(
+                '.pswp button, .pswp__counter, .pswp__caption, .calendar-share, .pswp__info, .player-toggle, .player-hint',
+              ),
+            ].filter((el) => el.getClientRects().length);
+            const errors: string[] = [];
+            const info = document.querySelector<HTMLElement>('.pswp__info:not([hidden])');
+            if (info && (info.clientWidth < info.scrollWidth || info.clientHeight < 44))
+              errors.push('信息区溢出或无法阅读');
+            if (nodes.length !== 11) errors.push('缺少预期控件');
+            for (const [i, node] of nodes.entries()) {
+              const r = node.getBoundingClientRect();
+              const name = node.className;
+              if (
+                r.top < top ||
+                r.bottom > innerHeight - bottom ||
+                r.left < side ||
+                r.right > innerWidth - side
+              )
+                errors.push(`${name} 超出安全区`);
+              if (node.matches('button')) {
+                if (r.width < 44 || r.height < 44) errors.push(`${name} 命中区过小`);
+                if (
+                  !node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+                )
+                  errors.push(`${name} 无法命中`);
+              }
+              for (const other of nodes.slice(i + 1)) {
+                const b = other.getBoundingClientRect();
+                if (b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top)
+                  errors.push(`${name} 与 ${other.className} 重叠`);
+              }
+            }
+            return errors;
+          });
+          expect(failures, `${width}×${height}`).toEqual([]);
+        }
+      }
+    },
+  );
+}
 test.skipIf(dated.filter((row) => row.date === busiest).length < 12)(
   '日历弹窗预览范围、吸顶工具栏和右栏切回单列',
   async () => {
@@ -1503,6 +2757,15 @@ test.skipIf(!dated.length)('日历单张分享支持直达、刷新、手动复�
   await page.keyboard.press('Escape');
   expect(await field.isVisible()).toBe(false);
   expect(await page.locator('.pswp--open').isVisible()).toBe(true);
+  expect(await copy.evaluate((el) => el.matches(':focus'))).toBe(true);
+  await page.keyboard.press('Enter');
+  await field.waitFor();
+  await page.mouse.click(195, 422);
+  await checkControls(false);
+  expect(await field.isVisible()).toBe(false);
+  await page.keyboard.press('Tab');
+  expect(await page.locator('.pswp__button--back:focus').count()).toBe(1);
+  expect(page.url()).toBe(url);
   await page.goto('/us/');
   await page.goto(url);
   await checkLightbox(src);
@@ -1528,6 +2791,238 @@ const noDates = albums.flatMap((album) =>
     return media && !media.date ? [`/us/${media.large}`] : [];
   }),
 );
+const infoButton = () => page.getByRole('button', { name: '照片信息', exact: true });
+const infoPanel = () => page.getByRole('region', { name: '照片信息' });
+
+test.skipIf(!bigAlbum)(
+  '照片信息 · 展示尺寸与清单一致，翻页更新，图注和画面描述分开显示',
+  async () => {
+    if (!bigAlbum) return;
+    await page.goto(`/us/albums/${bigAlbum.slug}/`);
+    const links = page.locator('#album-photos a[data-pswp]');
+    const start = (await links.nth(3).isVisible()) && (await links.nth(5).isVisible()) ? 3 : 4;
+    const first = links.nth(start);
+    const file = await first.getAttribute('data-photo');
+    const media = photoMedia(bigAlbum.slug, file ?? '');
+    if (!media) throw Error('缺少媒体清单');
+    await first.evaluate((link) => {
+      link.setAttribute('data-alt', '一片蓝色 <海>');
+      link.setAttribute('data-caption', '  海边 <b>黄昏</b>  ');
+    });
+    await links.nth(start + 1).evaluate((link) => {
+      link.removeAttribute('data-alt');
+      link.setAttribute('data-caption', '只有图注');
+      link.setAttribute('data-date', '2025-02-29');
+    });
+    await links.nth(start + 2).evaluate((link) => {
+      link.setAttribute('data-alt', '只有描述');
+      link.setAttribute('data-caption', '   ');
+      link.removeAttribute('data-date');
+    });
+    await first.press('Enter');
+    await waitForViewer();
+    expect(await infoButton().count()).toBe(1);
+    expect(await infoButton().getAttribute('aria-expanded')).toBe('false');
+    expect(await infoPanel().count()).toBe(0);
+    const url = page.url();
+    await infoButton().press('Enter');
+    const panel = infoPanel();
+    expect(await infoButton().getAttribute('aria-expanded')).toBe('true');
+    expect(await infoButton().getAttribute('aria-controls')).toBe(await panel.getAttribute('id'));
+    expect(await panel.evaluate((el) => el.matches(':focus'))).toBe(true);
+    const value = (label: string) => panel.locator('dt').filter({ hasText: label }).locator('+ dd');
+    expect(await value('所属相册').textContent()).toBe(bigAlbum.title);
+    expect(await value('展示尺寸').textContent()).toBe(`${media.width} × ${media.height} 像素`);
+    expect(await panel.getByText(/原图|原始/).count()).toBe(0);
+    expect(await value('图注').textContent()).toBe('海边 <b>黄昏</b>');
+    expect(await value('画面描述').textContent()).toBe('一片蓝色 <海>');
+    expect(await panel.locator('b').count()).toBe(0);
+    expect(page.url() === url).toBe(true);
+    await turnPhoto(start + 1);
+    expect(await value('画面描述').count()).toBe(0);
+    expect(await value('图注').textContent()).toBe('只有图注');
+    expect(await panel.locator('a,time').count()).toBe(0);
+    await turnPhoto(start + 2);
+    expect(await value('画面描述').textContent()).toBe('只有描述');
+    expect(await value('图注').count()).toBe(0);
+    expect(await panel.locator('a,time').count()).toBe(0);
+    expect(await page.locator('#viewer-position').textContent()).toContain(`第 ${start + 3} 张`);
+    await page.keyboard.press('Escape');
+    expect(await panel.count()).toBe(0);
+    expect(await infoButton().evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.keyboard.press('Escape');
+    expect(await albumFocus()).toEqual({ index: start + 2, visible: true });
+  },
+);
+
+test.skipIf(!dated.length)(
+  '照片信息 · 从相册进入拍摄日，后退仍能回到原照片，音乐连续',
+  async () => {
+    const entry = dated[0];
+    const album = albums.find((a) =>
+      a.photos.some((p) => `/us/${photoMedia(a.slug, p.file)?.large}` === entry.src),
+    );
+    if (!album) throw Error('缺少拍摄日');
+    await page.setViewportSize({ width: 390, height: 844 });
+    let calendarRequests = 0;
+    page.on('request', (request) => {
+      if (request.url().includes('/calendar/')) calendarRequests++;
+    });
+    await page.goto(`/us/albums/${album.slug}/`);
+    await play();
+    await page.keyboard.press('Escape');
+    const audio = await page.locator('audio').elementHandle();
+    const link = page.locator(`#album-photos a[href="${entry.src}"]`);
+    const origin = (await link.isVisible()) ? link : page.locator('.detail__open');
+    await origin.press('Enter');
+    await checkLightbox(entry.src);
+    const url = page.url();
+    expect(await infoButton().count()).toBe(1);
+    await infoButton().press('Enter');
+    expect(await page.locator('.player-panel').isHidden()).toBe(true);
+    const day = infoPanel().getByRole('link', { name: /查看当日照片/ });
+    expect(await infoPanel().locator('time').getAttribute('datetime')).toBe(entry.date);
+    expect(await day.getAttribute('href')).toBe(`/us/?date=${entry.date}`);
+    expect(calendarRequests).toBe(0);
+    await page.keyboard.press('Tab');
+    expect(await day.evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.keyboard.press('Enter');
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    expect(new URL(page.url()).search).toBe(`?date=${entry.date}`);
+    expect(await page.locator('.pswp').count()).toBe(0);
+    expect(await page.locator(`#day-photos a[href="${entry.src}"]`).count()).toBe(1);
+    await page.goBack();
+    await page.locator('#calendar-dialog[open]').waitFor();
+    await page.goBack();
+    await page.locator('#calendar-dialog').waitFor({ state: 'hidden' });
+    await page.goBack();
+    await checkLightbox(entry.src);
+    expect(page.url() === url).toBe(true);
+    expect(
+      await page.evaluate(
+        (el) =>
+          el === document.querySelector('audio') && el instanceof HTMLAudioElement && !el.paused,
+        audio,
+      ),
+    ).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    expect(await origin.evaluate((el) => el.matches(':focus'))).toBe(true);
+  },
+);
+
+for (const undated of [false, true]) {
+  test.skipIf(undated ? !noDates.length : !dated.length)(
+    `照片信息 · 日历${undated ? '未标记日期不显示日历入口' : '当日入口回到原位置，不重复入栈'}`,
+    async () => {
+      const date = undated ? 'undated' : busiest;
+      await page.goto(`/us/?date=${date}`);
+      await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+      const links = page.locator('#day-photos a');
+      const last = links.last();
+      const src = await last.getAttribute('href');
+      const album = albums.find((a) =>
+        a.photos.some((p) => `/us/${photoMedia(a.slug, p.file)?.large}` === src),
+      );
+      if (!album) throw Error('找不到照片所在的相册');
+      await last.click();
+      await waitForViewer();
+      const length = await page.evaluate(() => history.length);
+      expect(await infoButton().count()).toBe(1);
+      await infoButton().click();
+      const panel = infoPanel();
+      expect(await panel.getByText(album.title, { exact: true }).count()).toBe(1);
+      expect(await panel.getByText('展示尺寸').count()).toBe(1);
+      if (undated) {
+        expect(await panel.locator('a, time').count()).toBe(0);
+        expect(await panel.getByText('拍摄日期').count()).toBe(0);
+        await infoButton().click();
+        await page.keyboard.press('Escape');
+      } else {
+        expect(await panel.locator('time').textContent()).toBe(date);
+        await panel.getByRole('link', { name: /查看当日照片/ }).click();
+      }
+      await page.locator('.pswp').waitFor({ state: 'detached' });
+      await page.locator('#day-photos a:focus').waitFor();
+      expect(await last.evaluate((el) => el.matches(':focus'))).toBe(true);
+      expect(await page.evaluate(() => history.length)).toBe(length);
+      await page.goBack();
+      await page.locator('#calendar-dialog[open]').waitFor();
+    },
+  );
+}
+
+test.skipIf(!bigAlbum)('照片信息 · 短横屏大图失败时仍可滚动长图注、分享和重试', async () => {
+  if (!bigAlbum) return;
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', { value: undefined }),
+  );
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  const link = page.locator('.detail__item:not([hidden]) a').nth(2);
+  const src = await link.getAttribute('href');
+  await link.evaluate((el: HTMLAnchorElement) => {
+    el.href += '?simulate-error=1';
+    el.dataset.caption = '一段很长的图注'.repeat(60);
+    el.dataset.date = '2024-02-29';
+    document.documentElement.style.setProperty('--viewer-safe-bottom', '26px');
+  });
+  await page.route(/simulate-error=1$/, (route) => route.abort(), { times: 1 });
+  await link.press('Enter');
+  await waitForViewer();
+  const retry = page.getByRole('button', { name: '重新加载这张照片' });
+  await retry.waitFor();
+  const clear = async () => {
+    const rect = await page.locator('.lightbox-notice').boundingBox();
+    const details = await page.locator('.pswp__info:visible,.calendar-share:visible').boundingBox();
+    if (!rect || !details) throw Error('缺少重试或当前面板');
+    expect(details.y + details.height).toBeLessThan(rect.y);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(320 - 26);
+    await retry.click({ trial: true });
+  };
+  await infoButton().click();
+  await clear();
+  const panel = infoPanel();
+  const top = await page.evaluate(() => scrollY);
+  await panel.hover();
+  await page.mouse.wheel(0, 240);
+  await page.waitForFunction(() => (document.querySelector('.pswp__info')?.scrollTop ?? 0) > 0);
+  expect(await page.evaluate(() => scrollY)).toBe(top);
+  await page.keyboard.press('Tab');
+  const day = panel.getByRole('link', { name: /查看当日照片/ });
+  expect(await day.evaluate((el) => el.matches(':focus'))).toBe(true);
+  await day.click({ trial: true });
+  await page.locator('.pswp__button--copy-photo').click();
+  await page.locator('.calendar-share input').waitFor();
+  await clear();
+  await retry.click();
+  await checkLightbox(src);
+  expect(await retry.isVisible()).toBe(false);
+});
+
+test.skipIf(!multiPhotoAlbum)('照片信息 · 收起控件同步收起信息，手动复制与信息互斥', async () => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', { value: undefined }),
+  );
+  await openAlbumViewer();
+  expect(await infoButton().count()).toBe(1);
+  await infoButton().click();
+  const copy = page.getByRole('button', { name: '复制单张照片链接' });
+  const field = page.getByLabel('单张照片链接', { exact: true });
+  await copy.click();
+  expect(await infoPanel().count()).toBe(0);
+  expect(await field.isVisible()).toBe(true);
+  await infoButton().click();
+  expect(await field.isVisible()).toBe(false);
+  expect(await infoPanel().isVisible()).toBe(true);
+  await page.mouse.click(195, 600);
+  await checkControls(false);
+  expect(await infoPanel().count()).toBe(0);
+  await page.keyboard.press('Tab');
+  expect(await infoButton().getAttribute('aria-expanded')).toBe('false');
+  expect(await page.locator('.pswp__button--back:focus').count()).toBe(1);
+});
+
 test.skipIf(!dated.length)('日历时间线按年月倒序，返回保持位置，最近拍摄日直达', async () => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/us/#calendar');

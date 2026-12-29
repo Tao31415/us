@@ -83,6 +83,7 @@ export function initMusicPlayer() {
   const setOpen = (open: boolean) => {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? '收起音乐播放器' : '打开音乐播放器');
     root.classList.toggle('is-open', open);
     if (open) writePrefs({ opened: true });
   };
@@ -162,7 +163,10 @@ export function initMusicPlayer() {
     if (!panel.hidden) toggle.focus({ preventScroll: true });
   });
 
-  close?.addEventListener('click', () => setOpen(false));
+  close?.addEventListener('click', () => {
+    setOpen(false);
+    toggle.focus({ preventScroll: true });
+  });
 
   buttons.forEach((btn, i) => {
     btn.addEventListener('click', () => {
@@ -236,9 +240,9 @@ export function initMusicPlayer() {
     paintProgress();
   });
 
-  // PhotoSwipe 默认将所有外部焦点拉回灯箱。仅豁免浮在灯箱上方的播放器。
-  root.addEventListener('focusin', (event) => {
-    if (window.pswp) event.stopPropagation();
+  // WebKit 点播放后焦点可能已移到 body，不能依赖播放器自身的 focusout。
+  document.addEventListener('focusin', ({ target }) => {
+    if (!panel.hidden && target instanceof Element && target.closest('.pswp')) setOpen(false);
   });
   // 播放器在当日照片和灯箱上方，一次 Esc 只收起当前面板。
   document.addEventListener(

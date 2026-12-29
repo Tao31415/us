@@ -200,9 +200,24 @@ if (process.env.TEST_DIST === '1') {
       expect(detail.includes('/us/undefined')).toBe(false);
       expect(detail.includes('id="calendar-data"')).toBe(false);
       expect([...detail.matchAll(/\sdata-pswp(?=[ >])/g)]).toHaveLength(album.photos.length);
+      const links = new Map<string, Record<string, string | undefined>>();
+      new HTMLRewriter()
+        .on('#album-photos a[data-pswp]', {
+          element(link) {
+            const href = link.getAttribute('href');
+            if (href) links.set(href, Object.fromEntries(link.attributes));
+          },
+        })
+        .transform(detail);
       for (const photo of album.photos) {
-        const large = photoMedia(album.slug, photo.file)?.large;
-        expect(detail.includes(`href="/us/${large}"`)).toBe(true);
+        const media = photoMedia(album.slug, photo.file);
+        const link = links.get(`/us/${media?.large}`);
+        if (!media || !link) throw Error('相册入口与媒体清单不匹配');
+        expect(link['data-date']).toBe(media.date);
+        expect(link['data-pswp-width']).toBe(String(media.width));
+        expect(link['data-pswp-height']).toBe(String(media.height));
+        expect(Boolean(link['data-alt'])).toBe(Boolean(photo.alt));
+        expect(Boolean(link['data-caption'])).toBe(Boolean(photo.caption));
       }
     }
   });
@@ -243,6 +258,11 @@ if (process.env.TEST_DIST === '1') {
         const file = url.searchParams.get('photo');
         if (!album || !file) throw Error('无相册链接');
         const media = photoMedia(album.slug, file);
+        const photo = album.photos.find((entry) => entry.file === file);
+        expect(item.album).toBe(album.title || album.slug);
+        expect(item.alt).toBe(photo?.alt ?? '');
+        expect(item.caption).toBe(photo?.caption ?? '');
+        expect([item.width, item.height]).toEqual([media?.width, media?.height]);
         expect(item.large === `/us/${media?.large}` && item.thumb === `/us/${media?.thumb}`).toBe(
           true,
         );

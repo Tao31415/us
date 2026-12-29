@@ -4,8 +4,9 @@ declare global {
   interface HTMLElementEventMap {
     'gallery:clear': Event;
     'lightbox:change': CustomEvent<number>;
+    'lightbox:hero': CustomEvent<number>;
     'lightbox:close': Event;
-    'lightbox:error': Event;
+    'lightbox:error': CustomEvent<number>;
   }
 
   interface DocumentEventMap {

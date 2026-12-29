@@ -1,6 +1,6 @@
 import type { TransitionBeforePreparationEvent } from 'astro:transitions/client';
 import { historyFields, isRecord } from '../lib/client-data';
-import { waitForLightbox } from './lightbox.ts';
+import { cancelPendingViewer, prepareLightboxNavigation, waitForLightbox } from './lightbox.ts';
 
 const SCROLL_KEY = 'us:home-scroll';
 interface HomeScroll {
@@ -107,7 +107,9 @@ export function initTransitions() {
   if (window.__transitionsBound) return;
   window.__transitionsBound = true;
 
+  window.addEventListener('pagehide', cancelPendingViewer);
   document.addEventListener('astro:before-preparation', (event) => {
+    prepareLightboxNavigation(event.signal);
     const row = document.querySelector<HTMLElement>('#album-grid');
     // 前进或后退时 history.state 已经属于目的页，不能用离开页的位置覆盖。
     if (row && event.navigationType !== 'traverse') saveHomeScroll(row, event.sourceElement);

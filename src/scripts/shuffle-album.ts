@@ -1,3 +1,4 @@
+import { requestedCover } from './album-history.ts';
 import { loadSlide } from './photo-preview.ts';
 import { getAlbumCover, getAlbumOrder, setAlbumCover } from './seed-order.ts';
 
@@ -32,7 +33,7 @@ export function shuffleAlbumGallery() {
 
   const slug = gallery.dataset.slug ?? '';
   const photoFiles = [...items.keys()];
-  const wanted = new URLSearchParams(location.search).get('photo');
+  const wanted = requestedCover();
   const cover =
     (wanted && photoFiles.includes(wanted) ? wanted : undefined) ??
     getAlbumCover(slug, photoFiles, landscape);

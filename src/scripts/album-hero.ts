@@ -61,6 +61,9 @@ export function initAlbumHero() {
   const onPointerEnter = () => (hovered = true);
   const onPointerLeave = () => (hovered = false);
   const onVisibility = () => !document.hidden && restart();
+  const onReturn = (event: CustomEvent<number>) => {
+    if (event.detail !== current) show(event.detail);
+  };
   const onClick = () => {
     openLightboxAt(
       '#album-gallery',
@@ -71,6 +74,7 @@ export function initAlbumHero() {
 
   root.addEventListener('pointerenter', onPointerEnter);
   root.addEventListener('pointerleave', onPointerLeave);
+  root.addEventListener('lightbox:hero', onReturn);
   openButton?.addEventListener('click', onClick);
   reduced.addEventListener?.('change', restart);
   document.addEventListener('visibilitychange', onVisibility);
@@ -81,6 +85,7 @@ export function initAlbumHero() {
     clearInterval(timer);
     root.removeEventListener('pointerenter', onPointerEnter);
     root.removeEventListener('pointerleave', onPointerLeave);
+    root.removeEventListener('lightbox:hero', onReturn);
     openButton?.removeEventListener('click', onClick);
     reduced.removeEventListener?.('change', restart);
     document.removeEventListener('visibilitychange', onVisibility);
