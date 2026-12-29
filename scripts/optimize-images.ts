@@ -282,6 +282,7 @@ interface HeroSlideConfig {
   image: string;
   grayscale?: number;
   focus?: string;
+  mobileFocus?: string;
   [key: string]: unknown;
 }
 

@@ -1,5 +1,6 @@
 ---
 import { albums } from '../lib/albums';
+import GalleryMode from './GalleryMode.astro';
 import { photoMedia } from '../lib/media';
 import site from '../data/site.json';
 
@@ -101,6 +102,7 @@ const cells = Array.from({ length: daysInMonth }, (_, i) => {
       <button class="modal-close" type="button" data-close-dialog aria-label="关闭">×</button>
     </div>
   </div>
+  <GalleryMode target="day-photos" />
   <div class="day-photos" id="day-photos"></div>
 </dialog>
 

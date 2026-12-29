@@ -17,6 +17,7 @@ export function initAlbumHero() {
   const slides = [...root.querySelectorAll('.detail__hero-slide')];
   const slug = root.closest('#album-gallery')?.dataset.slug ?? '';
   const captionEl = root.querySelector('[data-hero-caption]');
+  const openButton = root.querySelector('.detail__open');
   const interval = Number(root.dataset.interval) || 5000;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   if (slides.length === 0) return;
@@ -26,6 +27,11 @@ export function initAlbumHero() {
     slides.findIndex((s) => s.classList.contains('is-active')),
   );
   let paused = false;
+
+  function updateText() {
+    if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
+    openButton?.setAttribute('aria-label', `查看大图，${slides[current].dataset.label}`);
+  }
 
   function show(i) {
     current = (i + slides.length) % slides.length;
@@ -37,7 +43,7 @@ export function initAlbumHero() {
       slide.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
     preloadSlides(slides, current, !reduced.matches);
-    if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
+    updateText();
   }
 
   function tick() {
@@ -57,8 +63,7 @@ export function initAlbumHero() {
   const onFocusIn = () => (paused = true);
   const onFocusOut = () => (paused = false);
   const onVisibility = () => !document.hidden && restart();
-  const onClick = (event) => {
-    if (event.target instanceof Element && event.target.closest('a, button')) return;
+  const onClick = () => {
     openLightboxAt('#album-gallery', current, slides[current].querySelector('.detail__hero-img'));
   };
 
@@ -66,10 +71,10 @@ export function initAlbumHero() {
   root.addEventListener('pointerleave', onPointerLeave);
   root.addEventListener('focusin', onFocusIn);
   root.addEventListener('focusout', onFocusOut);
-  root.addEventListener('click', onClick);
+  openButton?.addEventListener('click', onClick);
   reduced.addEventListener?.('change', restart);
   document.addEventListener('visibilitychange', onVisibility);
-  if (captionEl) captionEl.textContent = slides[current].dataset.caption ?? '';
+  updateText();
   restart();
 
   detach = () => {
@@ -78,7 +83,7 @@ export function initAlbumHero() {
     root.removeEventListener('pointerleave', onPointerLeave);
     root.removeEventListener('focusin', onFocusIn);
     root.removeEventListener('focusout', onFocusOut);
-    root.removeEventListener('click', onClick);
+    openButton?.removeEventListener('click', onClick);
     reduced.removeEventListener?.('change', restart);
     document.removeEventListener('visibilitychange', onVisibility);
   };

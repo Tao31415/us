@@ -85,11 +85,19 @@ export function initHero() {
   }
 
   dots.forEach((dot, i) => {
+    dot.setAttribute('aria-label', `第 ${i + 1} 张背景图`);
     dot.addEventListener('click', () => {
       show(i);
       restart();
     });
   });
+
+  for (const button of hero.querySelectorAll('[data-hero-step]')) {
+    button.addEventListener('click', () => {
+      show(index + Number(button.dataset.heroStep));
+      restart();
+    });
+  }
 
   hero.addEventListener('pointerenter', () => (paused = true));
   hero.addEventListener('pointerleave', () => (paused = false));
@@ -98,7 +106,8 @@ export function initHero() {
   document.addEventListener('visibilitychange', onVisibility);
 
   const onKey = (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    if (event.target !== document.body && !hero.contains(event.target)) return;
     if (isViewingPhoto() || document.querySelector('dialog[open]')) return;
     if (hero.getBoundingClientRect().bottom < 0) return;
     show(index + (event.key === 'ArrowRight' ? 1 : -1));

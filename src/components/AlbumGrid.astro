@@ -45,7 +45,7 @@ const photoCount = albums.reduce((sum, album) => sum + album.photos.length, 0);
 
   {tags.length > 0 && <TagFilter tags={tags} target="album-grid" />}
 
-  <div class="album-grid" id="album-grid" data-scroll-row role="region" aria-label="相册横向预览" tabindex="0">
+  <div class="album-grid" id="album-grid" data-scroll-row role="region" aria-label="相册预览" tabindex="0">
     {items.map((album) => (
       <a
         class="album-card"

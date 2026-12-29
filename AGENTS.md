@@ -7,29 +7,32 @@
 
 运行时与包管理器是 **bun**（不用 node/pnpm/npx）；格式化与 lint 是 **biome**（不用 prettier）。
 
-| 命令              | 说明                                                                       |
-| ----------------- | -------------------------------------------------------------------------- |
-| `make dev`        | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
-| `make check-hero` | 快速照片检查：hero 照片必须全部为横图（宽 > 高）                           |
-| `make media`      | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
-| `make audio`      | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
-| `make deploy`     | 仅照片变更的快速部署（check-hero → commit → push）                         |
-| `bun run build`   | 构建到 `dist/`（CI 使用，不需要 MEDIA_DIR）                                |
-| `bun run check`   | Astro 类型检查                                                             |
-| `bun run format`  | Biome 格式化（`biome check --write .`）                                    |
+| 命令                   | 说明                                                                       |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `make dev`             | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
+| `make check-hero`      | 快速照片检查：hero 照片必须全部为横图（宽 > 高）                           |
+| `make media`           | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
+| `make audio`           | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
+| `make deploy`          | 仅照片变更的快速部署（check-hero → commit → push）                         |
+| `bun run build`        | 构建到 `dist/`（CI 使用，不需要 MEDIA_DIR）                                |
+| `bun run check`        | Astro 类型检查                                                             |
+| `bun run format`       | Biome 格式化（`biome check --write .`）                                    |
+| `bun run format:check` | 只读检查格式和 lint                                                        |
+| `bun test`             | 快速回归，使用合成素材和临时目录                                           |
+| `bun run test:dist`    | 校验已有的 `dist/` 页面与媒体引用                                          |
+| `bun run test:e2e`     | 用 Playwright 测试已有的 `dist/`，本地随机端口提供 `/us/`                  |
+| `bun run test:all`     | 快速回归 → 清空构建子进程的 `MEDIA_DIR` 后构建 → 产物检查 → 浏览器测试     |
 
 `make deploy` 支持自定义提交信息：`make deploy PHOTO_MSG="photos: 你的提交信息"`，
 默认模板为 `photos: update photos YYYY-MM-DD`。
 
-## 技术栈约定
+## 技术栈与验证
 
-- **运行时**：bun ≥ 1.5。所有构建脚本（`scripts/*.ts`，TypeScript）用 `bun scripts/xxx.ts` 运行，
-  测试与一次性命令也用 bun（`bun install`、`bun run ...`、`bunx biome ...`），不要 node/pnpm/npx。
-- **格式化 / lint**：Biome（`biome.jsonc`）。`.astro` 文件只做格式化——Biome 不解析 Astro 模板，
-  会误删模板中使用的 import（`organizeImports` 对 `.astro` 已关闭），所以 `.astro` 的 lint 关闭。
-  改完代码跑 `bun run format`。
-- **CI**（`.github/workflows/deploy.yml`）：setup-bun → `bun install --frozen-lockfile` →
-  `bunx biome check .` → `bun run check` → `bun run build`。
+- 运行时与包管理器使用 **Bun ≥ 1.5**。脚本、测试和一次性命令均使用 Bun，避免 node、pnpm 和 npx。
+- 格式化与 lint 使用 **Biome**（`biome.jsonc`）。修改代码后运行 `bun run format`。保留 `.astro` 的纯格式化配置，关闭 lint 和自动整理 import，避免删除模板引用。
+- 本地完整验证依次执行 `bun run format:check`、`bun run check`、`bun run test:all`。首次可用 `bunx --bun playwright install --only-shell chromium` 安装测试浏览器。完整媒体检查需要 ffmpeg 和 ffprobe。若 Chromium 无法解码 AAC，可用已安装的 Chrome 执行 `TEST_CHROME=1 bun run test:e2e`。
+- 可选 WebKit 验证使用 `bunx --bun playwright install webkit` 和 `TEST_WEBKIT=1 bun run test:e2e`。PhotoSwipe 在 WebKit 上会等大图解码后再插入 DOM，慢网测试应先确认缩略图可见，放行请求后再逐帧验证淡入。
+- [部署工作流](.github/workflows/deploy.yml) 在面向 main 的 PR、推送到 main 和手动触发时运行。安装 Bun 1.5.x 和锁定依赖（`bun install --frozen-lockfile`），执行 `bunx biome check .` 与 `bun run check`，准备 ffmpeg、ffprobe 和 Chrome，再运行 `TEST_CHROME=1 bun run test:all`。PR 仅验证，其他触发方式在成功后上传 `dist/` 并部署 Pages。
 
 ## 原始素材在仓库外（重要）
 
@@ -45,7 +48,7 @@
 - **不要**把原始照片/音频复制回仓库；仓库里的原图目录 `src/media/hero|photos` 已移除
 - 没有设置 `MEDIA_DIR` 时（如 CI），`optimize-images.ts` 只处理封面并跳过 hero/相册，
   不改写 `media-manifest.json` / `site.json` / `albums.json`；`check-hero.ts` 也跳过，
-  直接使用已入库的产物，`bun run build` 不需要原图（不执行图片处理；脚本顶层仍会 import sharp）
+  构建直接使用已入库的照片。`bun run build` 仍会运行 `prepare:media` 处理视频封面，脚本依赖 sharp。
 
 ## 必须遵守的规则
 
@@ -123,6 +126,20 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
 - 字体更新后属于代码变更，走正常提交；不要放进 `make deploy` 的照片快速部署。
 - 许可证：SIL OFL（`public/fonts/OFL.txt`），可自由分发。
 
+### 5. 响应式布局与图片显示
+
+- 布局以 `src/styles/global.css` 为准。宽度大于 900px 时首页相册等宽三列，更多卡片换行。900px 及以下保留横滑，首屏使用 `100svh` 最小高度、前后按钮和“浏览相册”入口。切图按钮至少 44px 高，不能与播放器或自动播放提示重叠。检查 320px 窄屏、900px 断点两侧和 915×412 横屏的副标题、按钮命中和首尾循环。提示气泡允许点击穿透，需额外比较控件边界。
+- `src/components/Hero.astro` 的可选 `mobileFocus` 在宽度不超过 900px 时覆盖 `focus`，两者都缺省时居中。占位图和清晰图必须共用焦点。同步保留手填构图，横图限制不变。`.hero-veil` 要在清晰图之上，保留中间区域的原色。
+- 详情页默认在 ≤600px、601–900px、>900px 分别为一、二、三列。日历当日照片默认在 ≤900px 单列，其他宽度双列。单列布局有至少两张网格照片时，使用 `GalleryMode.astro` 与 `src/scripts/gallery-mode.js` 在大图和双列总览之间切换。优先保留最近打开且仍可见的缩略图，尤其要覆盖右栏切回单列。只有带图注的缩略图才加底部渐变。
+
+### 6. 相册顺序、键盘和加载
+
+- `src/scripts/seed-order.js` 与 `shuffle-album.js` 维护会话内顺序。合法的 `?photo=` 优先，其次沿用会话封面，首次优先横图。网格只排除实际初始封面，不能固定隐藏文件列表第一张。保留全部 PhotoSwipe 链接，顺序与轮播一致。轮播切图同步首页封面，避免重排浏览中的网格。
+- 详情导航容器允许点击穿透，链接单独响应。首图用原生按钮，照片链接应有可读名称。验证回车打开、Esc 关闭和焦点恢复。首页快捷键不得截获播放器、横滑相册或弹窗中的方向键，随机重排后可读序号应匹配显示序号。
+- 保持首页封面到详情首图的转场、灯箱缩放起点、返回时的横纵滚动位置及播放器连续性。覆盖正常动效与减少动效，单图相册也能看图。
+- `src/scripts/photo-preview.js` 在重排后加载当前图，仅在自动播放时低优先级预取下一张。网格按距离视口 400px 的范围准备预览，清晰图解码后淡入，失败保留占位。详情页不应内联日历，首页首次打开日历时才解析日期索引。
+- 修改相关行为时，优先在 `tests/browser.e2e.ts` 验证真实点击、键盘和往返行为。封面同步、媒体同步、构建产物分别由 `tests/album-cover-sync.test.js`、`tests/images.test.ts`、`tests/assets.test.ts` 覆盖。复现条件见 [布局问题及验证记录](docs/layout-issues.md)。
+
 ## 目录与产物
 
 - `src/pages/`、`src/components/`、`src/layouts/`：页面、组件（`Hero.astro` 轮播、`MusicPlayer.astro`）、布局。
@@ -142,6 +159,6 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
   拉取 B 站视频封面（存 `src/media/covers/`）。
 - 日历弹窗（`src/components/CalendarDialog.astro` + `src/scripts/calendar-dialog.js`）
   按每张照片的 EXIF 拍摄日期分组，直接显示当天的所有照片。
-- `.github/workflows/deploy.yml`：push 到 `main` 后 `bun run check` + `bun run build` 并部署 Pages。
+- `.github/workflows/deploy.yml` 的检查与部署条件见上方“技术栈与验证”。
 
 不要删除用户的原始照片素材（在仓库外 `MEDIA_DIR`/`AUDIO_DIR`）；仓库里只有处理产物。

@@ -4,7 +4,8 @@ import { heroMedia } from '../lib/media';
 import site from '../data/site.json';
 
 const base = import.meta.env.BASE_URL;
-const slides = (site.hero?.slides ?? []).map((slide) => {
+type Slide = (typeof site.hero.slides)[number] & { mobileFocus?: string };
+const slides = (site.hero?.slides ?? []).map((slide: Slide) => {
   const media = heroMedia(slide.image);
   return {
     ...slide,
@@ -36,7 +37,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
       <div
         class:list={['hero-slide', { 'is-active': i === 0 }]}
         data-index={i}
-        style={`--gs:${slide.grayscale};--focus:${slide.focus ?? 'center'}`}
+        style={`--gs:${slide.grayscale};--focus:${slide.focus ?? 'center'};${slide.mobileFocus ? `--mobile-focus:${slide.mobileFocus}` : ''}`}
         aria-hidden={i === 0 ? 'false' : 'true'}
       >
         {slide.placeholder && (
@@ -97,7 +98,12 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
   <div class="stage-bottom">
     <span class="scroll-line" aria-hidden="true"></span>
-    <span class="stage-counter"><span data-current>{pad(1)}</span> / {pad(slides.length)}</span>
+    <div class="stage-controls">
+      {slides.length > 1 && <button type="button" data-hero-step="-1" aria-label="上一张背景图">←</button>}
+      <span class="stage-counter"><span data-current>{pad(1)}</span> / {pad(slides.length)}</span>
+      {slides.length > 1 && <button type="button" data-hero-step="1" aria-label="下一张背景图">→</button>}
+    </div>
+    <a class="stage-jump" href="#albums">浏览相册 <span aria-hidden="true">↓</span></a>
     <span class="stage-stats">{albumCount} 本相册 · {photoCount} 张照片</span>
   </div>
 </section>

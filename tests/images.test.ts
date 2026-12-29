@@ -29,7 +29,11 @@ async function setup(dir: string) {
   await Bun.write(
     join(dir, 'src/data/site.json'),
     JSON.stringify({
-      hero: { slides: [{ image: 'hero/first.jpg', focus: 'left', grayscale: 0.5 }] },
+      hero: {
+        slides: [
+          { image: 'hero/first.jpg', focus: 'left', mobileFocus: '65% 50%', grayscale: 0.5 },
+        ],
+      },
     }),
   );
   await Bun.write(join(dir, 'src/data/albums.json'), JSON.stringify({ albums: [] }));
@@ -69,7 +73,7 @@ test('按 EXIF 显示方向校验横图，按拍摄日期追加新图并保留�
     expect(media(dir).code).toBe(0);
     const site = await Bun.file(join(dir, 'src/data/site.json')).json();
     expect(site.hero.slides).toEqual([
-      { image: 'hero/first.jpg', focus: 'left', grayscale: 0.5 },
+      { image: 'hero/first.jpg', focus: 'left', mobileFocus: '65% 50%', grayscale: 0.5 },
       { image: 'hero/z.jpg', focus: 'center', grayscale: 0 },
       { image: 'hero/a.jpg', focus: 'center', grayscale: 0 },
     ]);

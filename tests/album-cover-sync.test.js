@@ -207,20 +207,14 @@ function buildDetailDom(slug, files, landscape) {
   hero.appendChild(media);
   hero.appendChild(caption);
 
-  // 与构建产物一致：隐藏的首图入口 + 其余照片网格
-  const hiddenLink = new FakeElement('a', {
-    classes: ['sr-only'],
-    dataset: { photo: files[0], pswp: '' },
-  });
   const grid = new FakeElement('div', { classes: ['detail__gallery'] });
-  for (const file of files.slice(1)) {
+  for (const file of files) {
     const link = new FakeElement('a', { dataset: { photo: file, pswp: '' } });
     const figure = new FakeElement('figure', { classes: ['detail__item'] });
     figure.appendChild(link);
     grid.appendChild(figure);
   }
   gallery.appendChild(hero);
-  gallery.appendChild(hiddenLink);
   gallery.appendChild(grid);
   root.appendChild(gallery);
   return { root, gallery, hero, media, grid, caption, slides };
@@ -304,6 +298,9 @@ describe('详情页封面与顺序', () => {
     ).toEqual(order);
     const active = dom.slides.find((s) => s.classList.contains('is-active'));
     expect(active?.dataset.photo).toBe('p3.jpg');
+    expect(
+      dom.grid.children.filter((item) => item.hidden).map((item) => item.children[0].dataset.photo),
+    ).toEqual(['p3.jpg']);
     const image = active.querySelector('img[data-large-src]');
     expect(image.src).toBe(active.dataset.large);
     expect(image.fetchPriority).toBe('high');

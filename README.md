@@ -41,7 +41,9 @@ bun run test:all                              # 快速回归 → 构建 → 产�
 - 完整验证需要 `ffmpeg` 和 `ffprobe`。本机缺少工具时，Bun 会标记并跳过依赖它们的测试。CI 会先准备好这两个工具。
 - `bun run test:all` 在构建时清空子进程的 `MEDIA_DIR`，直接使用已入库的照片。已有最新 `dist/` 时，可单独运行 `bun run test:dist` 检查页面及媒体，或运行 `bun run test:e2e` 测试桌面和手机尺寸下的相册、看图、日历及音频交互。
 - 浏览器测试在本机随机端口提供 `/us/`。若 Chromium 缺少 AAC 解码支持，可用已安装的 Google Chrome 运行 `TEST_CHROME=1 bun run test:e2e`。CI 使用 Chrome。
+- 如需复测 WebKit，首次运行 `bunx --bun playwright install webkit`，再对最新的 `dist/` 运行 `TEST_WEBKIT=1 bun run test:e2e`。这能验证灯箱在解码后才插入大图时的淡入效果，真机 Safari 仍需单独验收。
 - 相册动效测试会主动开启正常动画，检查封面和详情页共享的图片容器、返回时的横纵滚动位置、首图和网格的缩放起点、看图时的轮播暂停以及浏览器后退后的再次看图。减少动效模式另有独立用例。
+- 布局测试覆盖手机横竖屏切图、音乐按钮与提示气泡遮挡、桌面卡片换行、导航空白处点图、键盘焦点、日历往返，以及查看右栏照片后切回单列的位置。
 - 慢网测试会暂缓清晰图响应，逐帧检查占位图到清晰图的淡入，验证远处照片延迟加载和下载失败时保留预览。
 - `bun test --coverage` 只统计当前进程加载的模块，预处理子进程和浏览器中的代码不会计入该百分比。
 
@@ -92,14 +94,15 @@ make check-hero
 
 #### hero 配置（`src/data/site.json` → `hero`）
 
-| 字段                     | 说明                                                                                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `title` / `titleLines`   | 大标题。`titleLines` 每个元素单独一行，优先于 `title`                                                                                                                                                  |
-| `subtitle` / `subtitles` | 副标题文案。渲染 `subtitle` 作为首屏文字；`subtitles` 有 2 句以上时，每次轮播切换随机换一句（需要先配置 `subtitle` 才会显示副标题区域）                                                                |
-| `intervalMs`             | 自动轮播间隔（毫秒，默认 5000）                                                                                                                                                                        |
-| `grayscale`              | 全局默认灰度 0–1（CSS `filter: grayscale(...)`），可被单张 slide 覆盖                                                                                                                                  |
-| `slides[]`               | 每项 `{ image, grayscale?, focus? }`：`image` 是相对 `MEDIA_DIR` 的路径（如 `hero/trip-01.jpg`）；`grayscale` 覆盖该张灰度；`focus` 透传给 CSS `object-position`（如 `center`、`50% 30%`、`left top`） |
+| 字段                     | 说明                                                                                                                                    |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `title` / `titleLines`   | 大标题。`titleLines` 每个元素单独一行，优先于 `title`                                                                                   |
+| `subtitle` / `subtitles` | 副标题文案。渲染 `subtitle` 作为首屏文字；`subtitles` 有 2 句以上时，每次轮播切换随机换一句（需要先配置 `subtitle` 才会显示副标题区域） |
+| `intervalMs`             | 自动轮播间隔（毫秒，默认 5000）                                                                                                         |
+| `grayscale`              | 全局默认灰度 0–1（CSS `filter: grayscale(...)`），可被单张 slide 覆盖                                                                   |
+| `slides[]`               | 每项包含 `image`（相对 `MEDIA_DIR` 的路径），可选 `grayscale`、`focus` 和 `mobileFocus`。焦点采用 CSS `object-position` 写法。          |
 
+- `focus` 控制默认构图。视口宽度不超过 900px 时优先使用 `mobileFocus`。例如，保留 `"focus": "center"`，再为人物偏右的横图设置 `"mobileFocus": "65% 50%"`。占位图与清晰图共用焦点。未填写时沿用默认构图。同步已有照片会保留这些字段。
 - 每张 hero 图的 EXIF 拍摄日期写在 `media-manifest.json` 的 `hero` 条目 `date` 字段（`YYYY-MM-DD`）。
 - 未设置 `MEDIA_DIR` 时（CI / 构建）不会改写 `site.json` 和 `albums.json`。
 
@@ -159,6 +162,29 @@ B 站视频封面由 `scripts/fetch-bili-covers.ts` 拉取，存仓库内 `src/m
 - 相册网格、日历照片距离视口 400px 以内时，才加载占位图并按显示尺寸选择清晰图。点击封面进入相册或打开全屏看图时，优先沿用已有的缩略图。
 - 清晰图解码完成后在预览上淡入，下载失败时保留预览。已显示的缓存图不会重新变模糊。开启系统「减少动态效果」后直接显示清晰图并停用自动轮播。
 
+## 布局与浏览
+
+首页选择“相册”浏览旅行，或打开“日历”，点有圆点的日期查看当天照片。在手机上还可以从首屏底部点“浏览相册”，左右滑动挑选相册。
+
+| 视口宽度  | 首页                         | 相册详情           | 日历当日照片       |
+| --------- | ---------------------------- | ------------------ | ------------------ |
+| ≤ 600px   | 前后切图，横滑相册           | 单列大图或双列总览 | 单列大图或双列总览 |
+| 601–900px | 前后切图，横滑相册           | 双列               | 单列大图或双列总览 |
+| > 900px   | 指示条切图，三列相册自动换行 | 三列               | 双列               |
+
+- **找照片**　网格至少有两张照片时，小屏会显示“大图 / 总览”。双列按先上后下、先左后右排列。切换布局时优先保留刚打开且仍在屏幕内的照片，否则尽量保留屏幕中部的照片。
+- **看大图**　初始封面在相册顶部单独展示，下方网格省略这一张。轮播切换时网格顺序保持不变。点封面或缩略图，或用 Tab 聚焦后按回车打开灯箱。灯箱包含整本相册，按 Esc 退出。
+- **用键盘**　首页背景或轮播控件获得焦点时，按左右方向键切图。焦点在播放器进度条时，左右键只向前或向后调整 5 秒。开启系统“减少动态效果”后，轮播仍可手动切换。
+- **继续浏览**　从相册返回首页时保留浏览位置。音乐在站内切页和看大图时保持连续。日历选择器打开时暂时遮住播放器。
+
+### 维护构图和图注
+
+- 人物在手机上被裁切时，可为对应横图单独设置 手机焦点 `mobileFocus`（见上方 hero 配置）。它只影响 900px 及以下的布局。
+- 在 `src/data/albums.json` 中按相册填写 `date`（确认过的月份或日期）与 `description`（一句旅途记忆），按照片填写 `alt`（画面描述）和 `caption`（展示图注）。缺少图注时缩略图底部保留原色。
+- 相册日期用于展示。日历按照片 EXIF 日期分组，缺少拍摄日期的照片仍可在相册中查看。
+
+开发与回归可参阅 [AGENTS.md](AGENTS.md) 和 [布局问题及验证记录](docs/layout-issues.md)。
+
 ## 音乐
 
 播放器音乐由 `scripts/optimize-audio.ts`（需 ffmpeg）从 `AUDIO_DIR` 的源文件
@@ -204,12 +230,12 @@ make deploy
 
 ```
 src/
-  components/   Hero.astro（轮播）、MusicPlayer.astro、AlbumGrid、CalendarDialog 等
+  components/   Hero.astro（轮播）、MusicPlayer.astro、AlbumGrid、CalendarDialog、GalleryMode 等
   data/         site.json（站点/hero 配置）、albums.json（相册）、两个 media/audio manifest
   layouts/      BaseLayout.astro
   media/covers/ B 站视频封面（脚本拉取，入库）
   pages/        index.astro、albums/[slug].astro
-  scripts/      hero.js、music-player.js、calendar-dialog.js 等前端脚本
+  scripts/      hero.js、gallery-mode.js、music-player.js、calendar-dialog.js 等前端脚本
   styles/       global.css、tokens.css、hero-font.css（生成）
 scripts/
   check-hero.ts        hero 横图检查（读 MEDIA_DIR）

@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import GalleryMode from '../../components/GalleryMode.astro';
 import { albums } from '../../lib/albums';
 import { photoMedia } from '../../lib/media';
 import site from '../../data/site.json';
@@ -27,7 +28,6 @@ const initialIndex = Math.max(
   0,
   photos.findIndex((photo) => photo.file === coverFile),
 );
-const [firstPhoto, ...restPhotos] = photos;
 
 const srcsetOf = (photo: (typeof photos)[number]) =>
   photo.thumb && photo.large
@@ -97,6 +97,7 @@ const srcsetOf = (photo: (typeof photos)[number]) =>
             </div>
           ))}
         </div>
+        <button class="detail__open" type="button" aria-label={`查看大图，${album.title}`}></button>
         <div class="detail__hero-text">
           <p class="eyebrow"><span>{album.no ?? ''}</span>{album.no && album.date ? ' · ' : ''}{album.date ?? ''}</p>
           <h1 class="detail__title">{album.title}</h1>
@@ -106,27 +107,15 @@ const srcsetOf = (photo: (typeof photos)[number]) =>
       </section>
     )}
 
-    {/* 首图不在下方网格里，补一个隐藏入口让 PhotoSwipe 图库保持完整原序 */}
-    {firstPhoto?.large && (
-      <a
-        class="sr-only"
-        href={`${base}${firstPhoto.large}`}
-        data-photo={firstPhoto.file}
-        data-pswp
-        data-pswp-width={firstPhoto.width}
-        data-pswp-height={firstPhoto.height}
-        data-caption={firstPhoto.caption ?? ''}
-        aria-hidden="true"
-        tabindex="-1"
-      ></a>
-    )}
-
-    <div class="detail__gallery">
-      {restPhotos.map((photo) => (
-        <figure class="detail__item" data-reveal>
+    {/* 保留每张照片的看图入口，随机排序完成后再确定网格要排除的初始封面。 */}
+    {photos.length > 2 && <GalleryMode target="album-photos" />}
+    <div class="detail__gallery" id="album-photos">
+      {photos.map((photo, i) => (
+        <figure class="detail__item" data-reveal hidden={i === initialIndex}>
           {photo.large && photo.thumb ? (
             <a
               href={`${base}${photo.large}`}
+              aria-label={`${album.title}，第 ${i+1} 张，共 ${photos.length} 张`}
               data-photo={photo.file}
               data-pswp
               data-pswp-width={photo.width}

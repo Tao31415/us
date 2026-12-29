@@ -9,7 +9,8 @@ export function initScrollRow() {
     let startLeft = 0;
 
     row.addEventListener('pointerdown', (event) => {
-      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      if (event.pointerType !== 'mouse' || event.button !== 0 || row.scrollWidth <= row.clientWidth)
+        return;
       dragging = true;
       moved = false;
       startX = event.clientX;

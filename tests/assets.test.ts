@@ -115,6 +115,7 @@ if (process.env.TEST_DIST === '1') {
       expect(home.includes(`href="/us/${path}"`)).toBe(true);
       const detail = await Bun.file(join(root, path, 'index.html')).text();
       expect(detail.includes('/us/undefined')).toBe(false);
+      expect(detail.includes('id="calendar-data"')).toBe(false);
       expect([...detail.matchAll(/\sdata-pswp(?=[ >])/g)]).toHaveLength(album.photos.length);
       for (const photo of album.photos) {
         const large = photoMedia(album.slug, photo.file)?.large;

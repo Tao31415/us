@@ -1,0 +1,11 @@
+---
+interface Props {
+  target: string;
+}
+const { target } = Astro.props;
+---
+
+<div class="gallery-mode" role="group" aria-label="照片布局" data-gallery-mode={target}>
+  <button type="button" aria-controls={target} aria-pressed="true" data-view="large">大图</button>
+  <button type="button" aria-controls={target} aria-pressed="false" data-view="overview">总览</button>
+</div>

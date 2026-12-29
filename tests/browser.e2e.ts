@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { type Browser, chromium, type Page } from 'playwright';
+import { type Browser, chromium, type Page, webkit } from 'playwright';
 import audioManifest from '../src/data/audio-manifest.json';
 import site from '../src/data/site.json';
 import { albums } from '../src/lib/albums';
@@ -32,9 +32,10 @@ let errors: string[];
 beforeAll(async () => {
   if (!(await Bun.file(join(dist, 'index.html')).exists()))
     throw new Error('请先运行 bun run build');
-  browser = await chromium.launch({
-    channel: process.env.TEST_CHROME === '1' ? 'chrome' : undefined,
-  });
+  browser =
+    process.env.TEST_WEBKIT === '1'
+      ? await webkit.launch()
+      : await chromium.launch({ channel: process.env.TEST_CHROME === '1' ? 'chrome' : undefined });
 });
 afterAll(async () => {
   await server.stop(true);
@@ -73,25 +74,39 @@ async function holdPhotos(pattern = /-(?:1600|2800|large|thumb)\.webp$/) {
 }
 
 async function checkFade(selectors: string[], release: () => void) {
-  for (const selector of selectors) {
-    const image = page.locator(selector);
-    await image.waitFor();
-    expect(await image.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
-  }
+  // PhotoSwipe 在 WebKit 中等解码完成才把大图插入页面。响应被拦截时只能看到缩略图。
+  await page.waitForFunction(
+    (selectors) =>
+      selectors.every((selector) => {
+        const img = document.querySelector(selector);
+        if (img) return img.getClientRects().length > 0 && getComputedStyle(img).opacity === '0';
+        const content = (window as ViewerWindow).pswp?.currSlide?.content;
+        const preview = content?.placeholder?.element;
+        return (
+          content?.isDecoding &&
+          preview instanceof HTMLImageElement &&
+          preview.isConnected &&
+          preview.naturalWidth > 0
+        );
+      }),
+    selectors,
+  );
   // 每帧取样，避免只检查 CSS 声明或等待固定毫秒数。
   await page.evaluate((selectors) => {
     for (const selector of selectors) {
-      const img = document.querySelector<HTMLImageElement>(selector);
-      if (!img) throw new Error('缺少待测图片');
+      const img =
+        document.querySelector(selector) ??
+        (window as ViewerWindow).pswp?.currSlide?.content.element;
+      if (!(img instanceof HTMLImageElement)) throw new Error('缺少待测图片');
       img.addEventListener('transitionend', (event) => {
         if (event.propertyName === 'opacity') img.dataset.fadeDone = '1';
       });
-      function sample() {
-        if (!img?.isConnected) return;
+      const sample = () => {
+        if (!img.isConnected) return requestAnimationFrame(sample);
         const opacity = Number(getComputedStyle(img).opacity);
         if (opacity > 0 && opacity < 1 && img.naturalWidth) img.dataset.faded = '1';
         if (opacity < 1) requestAnimationFrame(sample);
-      }
+      };
       sample();
     }
   }, selectors);
@@ -162,17 +177,17 @@ test.skipIf(!bigAlbum)('慢网相册首图和网格淡入，远处的照片滚�
     await page.locator(hero).evaluate((el) => getComputedStyle(el, '::before').backgroundImage),
   ).toContain('-lqip.webp');
   expect(previews.size).toBeLessThan(bigAlbum.photos.length / 2);
-  const last = page.locator('.detail__item img').last();
+  const last = page.locator('.detail__item:not([hidden]) img').last();
   expect(await last.getAttribute('src')).toBeNull();
   const height = await last.evaluate((img) => img.clientHeight);
   expect(height).toBeGreaterThan(0);
   await checkFade(
-    [`${hero} .detail__hero-img`, '.detail__item:nth-child(1 of .detail__item) img'],
+    [`${hero} .detail__hero-img`, '.detail__item:nth-child(1 of .detail__item:not([hidden])) img'],
     release,
   );
   await last.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => {
-    const images = document.querySelectorAll<HTMLImageElement>('.detail__item img');
+    const images = document.querySelectorAll<HTMLImageElement>('.detail__item:not([hidden]) img');
     return images[images.length - 1].naturalWidth > 0;
   });
   expect(Math.abs((await last.evaluate((img) => img.clientHeight)) - height)).toBeLessThanOrEqual(
@@ -320,15 +335,58 @@ test('首页封面进入相册、打开看图、返回首页，音乐和封面�
 });
 
 test.skipIf(site.hero.slides.length < 2)(
-  '移动端首页切换指示点及键盘切换时，计数与当前图同步',
+  '首页控件在手机与横屏均可直接切换首尾并进入相册',
   async () => {
-    await page.setViewportSize({ width: 390, height: 844 });
     await home();
-    const dots = page.locator('.hero-dot');
+    const previous = page.getByRole('button', { name: '上一张背景图' });
+    const next = page.getByRole('button', { name: '下一张背景图' });
     const current = page.locator('.hero-slide[aria-hidden="false"]');
     const counter = page.locator('[data-current]');
+    const jump = page.getByRole('link', { name: '浏览相册' });
+    for (const [width, height] of [
+      [320, 568],
+      [375, 667],
+      [390, 844],
+      [430, 932],
+      [568, 320],
+      [844, 390],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const button of [previous, next, jump, page.locator('.player-toggle')]) {
+        expect(await button.isVisible()).toBe(true);
+        const box = await button.boundingBox();
+        expect(box && box.y >= 0 && box.y + box.height <= height).toBe(true);
+        expect(
+          await button.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          }),
+        ).toBe(true);
+      }
+      expect((await previous.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      expect(
+        await page
+          .locator('.hero-subtitle')
+          .evaluate((el) => el.getBoundingClientRect().right <= innerWidth),
+      ).toBe(true);
+      await previous.click();
+      expect(Number(await counter.textContent())).toBe(site.hero.slides.length);
+      await next.click();
+      expect(await counter.textContent()).toBe('01');
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await jump.click();
+    await page.waitForFunction(() => {
+      const card = document.querySelector('.album-card');
+      return card && card.getBoundingClientRect().bottom <= innerHeight;
+    });
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const dots = page.getByRole('group', { name: '背景图切换' }).getByRole('button');
+    expect(await dots.count()).toBe(site.hero.slides.length);
     await dots.nth(1).click();
     expect(await counter.textContent()).toBe('02');
+    expect(await dots.nth(1).getAttribute('aria-label')).toBe('第 2 张背景图');
     expect(await dots.nth(1).getAttribute('aria-current')).toBe('true');
     expect(await current.getAttribute('data-index')).toBe(
       await dots.nth(1).getAttribute('data-index'),
@@ -338,6 +396,63 @@ test.skipIf(site.hero.slides.length < 2)(
     expect(await dots.first().getAttribute('aria-current')).toBe('true');
     await page.keyboard.press('ArrowLeft');
     expect(Number(await counter.textContent())).toBe(await dots.count());
+  },
+);
+
+test.skipIf(site.hero.slides.length < 2)(
+  '窄屏与宽横屏的音乐按钮和提示气泡不遮挡切图控件',
+  async () => {
+    await home();
+    // 模拟自动播放被拦截。提示气泡不接收指针事件，只检查点击命中会漏掉视觉遮挡。
+    await page.locator('.player-hint').evaluate((el) => el.removeAttribute('hidden'));
+    for (const [width, height] of [
+      [320, 568],
+      [390, 844],
+      [568, 320],
+      [900, 390],
+      [901, 390],
+      [915, 412],
+      [932, 430],
+      [1024, 540],
+      [1366, 480],
+    ]) {
+      await page.setViewportSize({ width, height });
+      const controls = page.locator('.hero-dot:visible, [data-hero-step]:visible');
+      expect(await controls.count()).toBe(width > 900 ? site.hero.slides.length : 2);
+      const clear = await controls.evaluateAll((buttons) => {
+        const obstacles = [...document.querySelectorAll('.player-toggle, .player-hint')].map((el) =>
+          el.getBoundingClientRect(),
+        );
+        if (obstacles.length !== 2 || obstacles.some((b) => !b.width || !b.height)) return false;
+        return buttons.every((button) => {
+          const r = button.getBoundingClientRect();
+          return (
+            r.height >= 44 &&
+            r.top >= 0 &&
+            r.bottom <= innerHeight &&
+            obstacles.every(
+              (b) =>
+                r.right <= b.left || r.left >= b.right || r.bottom <= b.top || r.top >= b.bottom,
+            )
+          );
+        });
+      });
+      expect(clear, `${width}×${height}`).toBe(true);
+      const subtitleBottom = await page
+        .locator('.hero-subtitle')
+        .evaluate((el) => el.getBoundingClientRect().bottom);
+      expect(subtitleBottom).toBeLessThanOrEqual(
+        await page.locator('.stage-bottom').evaluate((el) => el.getBoundingClientRect().top),
+      );
+      if (width > 900) {
+        await controls.last().click();
+        expect(Number(await page.locator('[data-current]').textContent())).toBe(
+          site.hero.slides.length,
+        );
+        await controls.first().click();
+        expect(await page.locator('[data-current]').textContent()).toBe('01');
+      }
+    }
   },
 );
 
@@ -437,8 +552,14 @@ test.skipIf(audioManifest.tracks.length < 2)(
     await page.locator('[data-play]').click();
     const time = () => page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0);
     const start = await time();
+    const counter = page.locator('[data-current]');
+    const frame = await counter.textContent();
     await page.locator('[data-progress]').press('ArrowRight');
     expect(await time()).toBeCloseTo(start + 5, 1);
+    expect(await counter.textContent()).toBe(frame);
+    await page.keyboard.press('Escape');
+    await page.locator('#album-grid').press('ArrowRight');
+    expect(await counter.textContent()).toBe(frame);
   },
 );
 
@@ -527,7 +648,10 @@ test.skipIf(albums.length < 2)(
     });
     expect(start.left).toBeGreaterThan(0);
     const original = await last.getAttribute('href');
-    await last.click();
+    // 卡片已在视口内。WebKit 的定位器点击可能在入场动画期间再次滚动，改变刚记录的位置。
+    const card = await last.boundingBox();
+    if (!card) throw new Error('相册卡片不可见');
+    await page.mouse.click(card.x + card.width / 2, card.y + card.height / 2);
     await page.locator('body[data-arrival]').waitFor();
     const arrival = await page.evaluate(() => JSON.parse(document.body.dataset.arrival || '{}'));
     expect(arrival).toMatchObject({ shared: 'album-cover', zoom: true, namedSlides: 0 });
@@ -663,7 +787,7 @@ for (const early of [true, false]) {
     await waitForViewer();
     await page.keyboard.press('Escape');
     await page.locator('.pswp').waitFor({ state: 'detached' });
-    const thumb = page.locator('.detail__item a').first();
+    const thumb = page.locator('.detail__item:not([hidden]) a').first();
     if (!(await thumb.count())) return;
     const src = await thumb.getAttribute('href');
     await thumb.click();
@@ -692,4 +816,257 @@ test('减少动效模式禁止首页、首图和看图工具栏的持续动画',
   await page.locator('.detail__hero').click();
   await waitForViewer();
   expect(await motion()).toEqual([]);
+});
+
+test.skipIf(!multiPhotoAlbum)('导航空白处可直接点开下方照片，返回按钮仍可用', async () => {
+  if (!multiPhotoAlbum) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/us/albums/${multiPhotoAlbum.slug}/`);
+  const thumb = page.locator('.detail__item:not([hidden]) a').first();
+  await thumb.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const nav = page.locator('.detail__nav');
+  const hit = await nav.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const x = 110,
+      y = r.y + r.height / 2;
+    return { x, y, hasPhoto: !!document.elementFromPoint(x, y)?.closest('a[data-pswp]') };
+  });
+  expect(hit.hasPhoto).toBe(true);
+  await page.mouse.click(hit.x, hit.y);
+  await checkLightbox(await thumb.getAttribute('href'));
+  await page.keyboard.press('Escape');
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  await nav.locator('a').first().click();
+  await page.locator('.hero.is-enhanced').waitFor();
+});
+
+test('清晰图加载后首页渐变遮罩仍在照片之上', async () => {
+  await home();
+  await page.waitForSelector('.hero-slide.is-active .hero-img[src]:not(.is-loading)');
+  const above = await page.locator('.hero-slide.is-active').evaluate((slide) => {
+    const layers = document.elementsFromPoint(20, 32).filter((el) => slide.contains(el));
+    const veil = slide.querySelector('.hero-veil');
+    const photo = slide.querySelector('.hero-img');
+    if (!veil || !photo) return false;
+    return layers.includes(veil) && layers.indexOf(veil) < layers.indexOf(photo);
+  });
+  expect(above).toBe(true);
+});
+
+test.skipIf(!multiPhotoAlbum)(
+  '网格只排除实际初始封面，原始第一张与其他照片可直接查看',
+  async () => {
+    if (!multiPhotoAlbum) return;
+    const { slug, photos } = multiPhotoAlbum;
+    for (const suffix of ['', `?photo=${encodeURIComponent(photos[1].file)}`]) {
+      await page.goto(`/us/albums/${slug}/${suffix}`);
+      const state = await page.locator('#album-gallery').evaluate((gallery) => {
+        const slides = [...gallery.querySelectorAll<HTMLElement>('.detail__hero-slide')];
+        const active = gallery.querySelector<HTMLElement>('.detail__hero-slide.is-active')?.dataset
+          .photo;
+        const links = [...gallery.querySelectorAll<HTMLAnchorElement>('a[data-pswp]')];
+        const visible = links
+          .filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0)
+          .map((el) => el.dataset.photo);
+        return {
+          direct: new Set([active, ...visible]).size,
+          grid: visible.length,
+          duplicate: visible.includes(active),
+          ordered: links.every((link, i) => link.dataset.photo === slides[i]?.dataset.photo),
+        };
+      });
+      expect(state).toEqual({
+        direct: photos.length,
+        grid: photos.length - 1,
+        duplicate: false,
+        ordered: true,
+      });
+    }
+  },
+);
+
+test('照片操作均有可读名称，首图支持回车和关闭后焦点恢复', async () => {
+  for (const album of albums) {
+    if (!album.photos.length) continue;
+    await page.goto(`/us/albums/${album.slug}/`);
+    const grid = page.locator('.detail__gallery');
+    expect(await grid.getByRole('link', { name: '', exact: true }).count()).toBe(0);
+    const button = page.getByRole('button', { name: /查看大图/ });
+    const active = page.locator('.detail__hero-slide.is-active');
+    expect(await button.isVisible()).toBe(true);
+    await button.press('Enter');
+    await checkLightbox(await active.getAttribute('data-large'));
+    await page.keyboard.press('Escape');
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    expect(await button.evaluate((el) => document.activeElement === el)).toBe(true);
+  }
+  if (!dated.length) return;
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('.calendar-day--has').first().click();
+  const day = page.locator('#day-photos');
+  expect(await day.getByRole('link').count()).toBeGreaterThan(0);
+  expect(await day.getByRole('link', { name: '', exact: true }).count()).toBe(0);
+});
+
+test.skipIf(albums.length < 3)('桌面相册等宽三列铺满，更多相册在下一行显示', async () => {
+  await home();
+  const row = page.locator('#album-grid');
+  await row.evaluate((el) => el.append(el.children[0].cloneNode(true)));
+  for (const width of [1024, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await row.evaluate((el) => {
+      const [a, b, c, d] = [...el.children].map((item) => item.getBoundingClientRect());
+      return {
+        even: Math.abs(a.width - b.width) < 1 && Math.abs(a.width - c.width) < 1,
+        full: Math.abs(c.right - el.getBoundingClientRect().right) < 1,
+        wraps: d.top >= a.bottom && Math.abs(d.left - a.left) < 1,
+        overflow: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(layout).toEqual({ even: true, full: true, wraps: true, overflow: 0 });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+});
+
+test.skipIf(!bigAlbum)('手机长相册可切换双列总览，定位当前照片并正常开图', async () => {
+  if (!bigAlbum) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  const photos = page.locator('.detail__item:not([hidden]) a');
+  const anchor = photos.nth(10);
+  const src = await anchor.getAttribute('href');
+  await anchor.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const overview = page.getByRole('button', { name: '总览', exact: true });
+  const full = page.getByRole('button', { name: '大图', exact: true });
+  expect(await overview.isVisible()).toBe(true);
+  const width = (await anchor.boundingBox())?.width ?? 0;
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  await overview.click();
+  expect(await overview.getAttribute('aria-pressed')).toBe('true');
+  expect((await anchor.boundingBox())?.width).toBeLessThanOrEqual(width / 2);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(height / 2);
+  const visible = () =>
+    anchor.evaluate(
+      (el) =>
+        el.getBoundingClientRect().bottom > 100 && el.getBoundingClientRect().top < innerHeight,
+    );
+  expect(await visible()).toBe(true);
+  await anchor.click();
+  await checkLightbox(src);
+  await page.keyboard.press('Escape');
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  await full.click();
+  expect(await visible()).toBe(true);
+  expect((await anchor.boundingBox())?.width).toBeCloseTo(width, 0);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  expect(await overview.isVisible()).toBe(false);
+});
+
+test.skipIf(!dated.length)('日历双列总览保留照片和看图顺序', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('.calendar-day--has').last().click();
+  const dialog = page.locator('#day-dialog');
+  const photos = dialog.locator('a[data-pswp]');
+  const count = await photos.count();
+  const overview = dialog.getByRole('button', { name: '总览', exact: true });
+  expect(await overview.isVisible()).toBe(count > 1);
+  if (count < 2) return;
+  const first = photos.first();
+  const src = await first.getAttribute('href');
+  const width = (await first.boundingBox())?.width ?? 0;
+  await overview.click();
+  expect((await first.boundingBox())?.width).toBeLessThanOrEqual(width / 2);
+  expect(await photos.count()).toBe(count);
+  await first.click();
+  await checkLightbox(src);
+});
+
+test.skipIf(!multiPhotoAlbum)('无图注时保留原色，有图注才添加遮罩', async () => {
+  if (!multiPhotoAlbum) return;
+  const verify = async (selector: string) => {
+    const states = await page
+      .locator(selector)
+      .first()
+      .evaluate((el) => {
+        el.querySelector('figcaption')?.remove();
+        const gradient = () => getComputedStyle(el, '::after').content !== 'none';
+        const empty = gradient();
+        const caption = document.createElement('figcaption');
+        caption.textContent = '示例';
+        el.appendChild(caption);
+        return [empty, gradient()];
+      });
+    expect(states).toEqual([false, true]);
+  };
+  await page.goto(`/us/albums/${multiPhotoAlbum.slug}/`);
+  await verify('.detail__item:not([hidden])');
+  if (!dated.length) return;
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('.calendar-day--has').last().click();
+  await verify('.day-photo');
+});
+
+test.skipIf(!dated.length)('仅首页加载日历，往返相册后仍能打开当日照片', async () => {
+  await home();
+  await page.locator('.album-card').first().click();
+  await page.locator('#album-gallery').waitFor();
+  expect(await page.locator('#calendar-data, #calendar-dialog, #day-dialog').count()).toBe(0);
+  await page.locator('.detail__nav a').first().click();
+  await page.locator('.hero.is-enhanced').waitFor();
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('.calendar-day--has').last().click();
+  await page.locator('#day-photos .day-photo a').first().waitFor();
+});
+
+test('手机焦点同时作用于占位和清晰图，桌面沿用原构图', async () => {
+  await home();
+  const frame = page.locator('.hero-slide.is-active');
+  await frame.evaluate((el) => {
+    el.style.setProperty('--focus', '40% 50%');
+    el.style.setProperty('--mobile-focus', '65% 35%');
+  });
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const pos = await Promise.all([
+      frame.locator('.hero-img').evaluate((el) => getComputedStyle(el).objectPosition),
+      frame.locator('.hero-placeholder').evaluate((el) => getComputedStyle(el).backgroundPosition),
+    ]);
+    const expected = width === 390 ? '65% 35%' : '40% 50%';
+    expect(pos).toEqual([expected, expected]);
+  }
+});
+
+test.skipIf(!bigAlbum)('总览中刚查看的右栏照片在切回大图后仍可见', async () => {
+  if (!bigAlbum) return;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  await page.getByRole('button', { name: '总览', exact: true }).click();
+  await page.evaluate(() =>
+    scrollTo({ top: document.documentElement.scrollHeight / 2, behavior: 'instant' }),
+  );
+  const photos = page.locator('.detail__item:not([hidden]) a');
+  const index = await photos.evaluateAll((links) =>
+    links.findIndex((link) => {
+      const rect = link.getBoundingClientRect();
+      return rect.x > innerWidth / 2 && rect.top < innerHeight - 100 && rect.bottom > 180;
+    }),
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  const chosen = photos.nth(index);
+  await chosen.click();
+  await checkLightbox(await chosen.getAttribute('href'));
+  await page.keyboard.press('Escape');
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '大图', exact: true }).click();
+  expect(
+    await chosen.evaluate((link) => {
+      const r = link.getBoundingClientRect();
+      return r.top < innerHeight && r.bottom > 110;
+    }),
+  ).toBe(true);
 });

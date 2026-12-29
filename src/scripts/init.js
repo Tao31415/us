@@ -1,6 +1,7 @@
 import { initAlbumHero, teardownAlbumHero } from './album-hero.js';
 import { initCalendarDialog, teardownCalendarDialog } from './calendar-dialog.js';
 import { initFilter } from './filter.js';
+import { initGalleryModes } from './gallery-mode.js';
 import { initHeader } from './header.js';
 import { initHero, teardownHero } from './hero.js';
 import { initLightbox, teardownLightbox } from './lightbox.js';
@@ -24,6 +25,7 @@ function initAll() {
   initAlbumHero();
   stopPreviews = initPhotoPreviews(document);
   initFilter();
+  initGalleryModes();
   initScrollRow();
   initLightbox();
   initCalendarDialog();

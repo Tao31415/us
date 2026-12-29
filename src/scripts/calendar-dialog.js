@@ -31,9 +31,8 @@ export function initCalendarDialog() {
   if (!calendarDialog || !dayDialog || !dayBackdrop || !dayPhotos || !dayMeta || !dataEl || !body)
     return;
 
-  const days = JSON.parse(dataEl.textContent || '[]');
+  let days;
   let stopPreviews;
-  const dateSet = new Set(days.map((entry) => entry.date));
   let year = Number(body.dataset.year);
   let month = Number(body.dataset.month);
 
@@ -57,7 +56,7 @@ export function initCalendarDialog() {
       ...Array.from({ length: daysInMonth }, (_, i) => {
         const day = i + 1;
         const iso = `${year}-${pad(month)}-${pad(day)}`;
-        const has = dateSet.has(iso);
+        const has = days.has(iso);
         return `<button class="calendar-day${has ? ' calendar-day--has' : ''}" type="button" data-date="${iso}" aria-label="${iso}，${has ? '有照片' : '无照片'}">${day}${has ? '<span class="calendar-day-dot" aria-hidden="true"></span>' : ''}</button>`;
       }),
     ];
@@ -67,6 +66,7 @@ export function initCalendarDialog() {
   function openDayDialog() {
     dayBackdrop.hidden = false;
     dayDialog.show();
+    dayDialog.scrollTop = 0;
   }
 
   function closeDayDialog() {
@@ -105,6 +105,7 @@ export function initCalendarDialog() {
     }
     if (el.closest('[data-calendar-open]')) {
       event.preventDefault();
+      days ??= new Map(JSON.parse(dataEl.textContent || '[]').map((entry) => [entry.date, entry]));
       calendarDialog.showModal();
       return;
     }
@@ -122,7 +123,7 @@ export function initCalendarDialog() {
     const dateBtn = el.closest('[data-date]');
     if (dateBtn) {
       const date = dateBtn.getAttribute('data-date');
-      const day = days.find((entry) => entry.date === date);
+      const day = days.get(date);
       calendarDialog.close();
       renderDay(day ?? { date, photos: [] });
       openDayDialog();
@@ -160,10 +161,11 @@ export function initCalendarDialog() {
     }
     dayPhotos.innerHTML = photos
       .map(
-        (photo) => `
+        (photo, index) => `
         <figure class="day-photo">
           <a
             href="${escapeHtml(photo.large)}"
+            aria-label="${escapeHtml(photo.alt || photo.caption || day.date)}，第 ${index + 1} 张，共 ${photos.length} 张"
             data-pswp
             data-pswp-width="${photo.width}"
             data-pswp-height="${photo.height}"
