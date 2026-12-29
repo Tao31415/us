@@ -11,10 +11,13 @@
 | ---------------------- | -------------------------------------------------------------------------- |
 | `make dev`             | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
 | `make check-hero`      | 快速照片检查：hero 照片必须全部为横图（宽 > 高）                           |
+| `make preview-media`   | 只读预览相册、照片增删与文案变化                                           |
 | `make media`           | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
 | `make videos`          | 生成独立视频清单与多尺寸 WebP，`REFRESH=1` 可刷新自动获取的封面            |
 | `make check-videos`    | 离线校验视频配置、链接、清单与图片                                         |
 | `make audio`           | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
+| `make check-hidden`    | 统计素材目录的 macOS 伴随文件、孤立文件与磁盘占用                          |
+| `make clean-hidden`    | 默认列出候选文件，命令行显式传入 `APPLY=1` 才执行清理                      |
 | `make deploy`          | 仅照片变更的快速部署（check-hero → commit → push）                         |
 | `bun run build`        | 构建到 `dist/`（CI 使用，不需要 MEDIA_DIR）                                |
 | `bun run check`        | Astro 类型检查                                                             |
@@ -51,6 +54,9 @@
 - 没有设置 `MEDIA_DIR` 时（如 CI），`optimize-images.ts` 跳过 hero/相册处理，
   不改写 `media-manifest.json` / `site.json` / `albums.json`；`check-hero.ts` 也跳过，
   构建直接使用已入库的照片。`prepare:media` 先离线校验视频，开发预览和 CI 均不拉取封面。
+- 同步前可用 `make preview-media` 比较相册、照片文件名和文案。换盘或相册目录改名时特别注意移除项。预览不校验图片内容或封面。
+- `MEDIA_DIR/photos/<slug>/index.json` 为可选的源文案。仅合并非空的 `title`、`description`、`no`、`date`、`tags`，缺失、空值或无效字段保留已有值。标题变化后重建字体。相册目录、图片和音频扫描忽略点文件与隐藏相册。
+- 不在预处理、构建和部署中清理源目录。只有独立的 `make clean-hidden APPLY=1` 会删除经校验的 AppleDouble 文件及 `.DS_Store`，会丢失系统元数据。测试实际删除只用临时目录。详见[素材同步与清理](docs/media-sync.md)。
 
 ## 必须遵守的规则
 
@@ -155,7 +161,7 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
   `MusicPlayer.astro` 带 `transition:persist`，`.player` 的层级需高于 PhotoSwipe 看图遮罩，
   保证进入相册页或看图时按钮不消失、音乐不中断（日历弹窗是 top layer 模态，会盖住按钮）。
 - `src/data/site.json`：站点文案、导航、hero 配置（`hero.slides` 由 `make media` 自动同步，其余手写）；
-  `src/data/albums.json`：相册数据（相册/照片列表自动同步，标题、日期、描述、图注等手填）。
+  `src/data/albums.json`：相册数据（相册/照片列表自动同步，文案可从相册的 `index.json` 导入，图注手填）。
 - `public/media/` 与 `src/data/media-manifest.json`：`scripts/optimize-images.ts` 从
   `MEDIA_DIR` 原图生成的 WebP，**提交入库**，不要手改。
 - `public/audio/` 与 `src/data/audio-manifest.json`：`scripts/optimize-audio.ts` 从
@@ -164,7 +170,7 @@ hero 标题（`.hero-title`）和相册详情标题（`.detail__title`）都用 
   thumb / large / lqip 占位图；支持 HEIC/HEIF（sharp 无 HEVC 解码器，先经 macOS `sips`
   或 `ffmpeg` 转 JPEG 再处理）；从 EXIF 读取 hero 与照片拍摄日期写入 manifest；每次全量重建
   `media-manifest.json`，并按实际源目录同步 `src/data/site.json` 的 `hero.slides` 和
-  `src/data/albums.json`（保留手填字段，增删图片/相册）。
+  `src/data/albums.json`（按目录增删图片/相册，保留图注，按有效字段合并相册文案）。
 - 日历弹窗（`src/components/CalendarDialog.astro` + `src/scripts/calendar-dialog.ts`）
   按每张照片的 EXIF 拍摄日期分组，直接显示当天的所有照片。
 - `.github/workflows/deploy.yml` 的检查与部署条件见上方“技术栈与验证”。

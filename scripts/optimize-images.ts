@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import sharp, { type Sharp } from 'sharp';
 import { isCalendarDate } from '../src/lib/calendar.ts';
+import { type AlbumMetadata, mergeAlbumMetadata, readAlbumMetadata } from './album-metadata.ts';
 import { runPool, WORKERS } from './pool.ts';
 import { formatSize, progressDone, progressItem, progressStart, StepTimer } from './progress.ts';
 
@@ -53,6 +54,11 @@ interface Manifest {
   photos: Record<string, Record<string, PhotoEntry>>;
 }
 
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 1 || args[0] !== '--preview')) {
+  throw new Error('用法：bun scripts/optimize-images.ts [--preview]');
+}
+const preview = args[0] === '--preview';
 const root = process.cwd();
 // hero / 相册原图源目录：仓库外（MEDIA_DIR，不进 git）。缺失时视为「CI 场景」，
 // 直接沿用已入库的 public/media 产物与清单。
@@ -81,7 +87,8 @@ async function listImages(dir: string): Promise<string[]> {
       .filter((e) => e.isFile() && isImage(e.name))
       .map((e) => e.name)
       .sort();
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     console.warn(`[media] 源目录不存在，跳过: ${dir}`);
     return [];
   }
@@ -181,9 +188,8 @@ interface AlbumPhotoConfig {
   [key: string]: unknown;
 }
 
-interface AlbumConfig {
+interface AlbumConfig extends AlbumMetadata {
   slug: string;
-  title?: string;
   cover?: string;
   photos: AlbumPhotoConfig[];
   [key: string]: unknown;
@@ -199,81 +205,108 @@ function pickLandscapeCover(slug: string, files: string[], preferred?: string): 
   return files.find(isLandscape) ?? files[0] ?? '';
 }
 
-/**
- * 根据本次实际处理的相册/照片同步 src/data/albums.json：
- * - 源目录里已删除的相册、照片从配置中移除，新增的自动补上
- * - 已有相册的顺序与手填字段（title/date/description/tags/caption 等）原样保留
- * - 新相册的 title/no/date/tags/description 留空待手填
- */
-async function syncAlbums(): Promise<void> {
-  let existing: AlbumConfig[] = [];
-  let prevText = '';
+/** 防清空检查、预览和实际处理共用同一份文件列表。 */
+async function scanAlbums(photosDir: string): Promise<Map<string, string[]>> {
+  const files = new Map<string, string[]>();
+  let slugs: string[];
   try {
-    prevText = await readFile(albumsPath, 'utf8');
-    const parsed = JSON.parse(prevText) as { albums?: AlbumConfig[] };
-    existing = Array.isArray(parsed.albums) ? parsed.albums : [];
+    slugs = (await readdir(photosDir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+      .map((entry) => entry.name)
+      .sort();
   } catch (err) {
-    // 文件不存在就新建；存在但解析失败时不能覆盖用户手写的配置
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return files;
   }
+  for (const slug of slugs) files.set(slug, await listImages(path.join(photosDir, slug)));
+  return files;
+}
 
-  const existingBySlug = new Map(existing.map((album) => [album.slug, album]));
-  // 空目录（还没放照片）不算相册
-  const slugs = Object.keys(manifest.photos)
-    .filter((slug) => Object.keys(manifest.photos[slug]).length > 0)
-    .sort();
-  const slugSet = new Set(slugs);
-  // 保留已有相册顺序，新相册按目录名排序追加
-  const orderedSlugs = [
-    ...existing.map((album) => album.slug).filter((slug) => slugSet.has(slug)),
-    ...slugs.filter((slug) => !existingBySlug.has(slug)),
-  ];
+async function readAlbums(): Promise<{ existing: AlbumConfig[]; prevText: string }> {
+  try {
+    const prevText = await readFile(albumsPath, 'utf8');
+    const parsed = JSON.parse(prevText) as { albums?: AlbumConfig[] };
+    if (!Array.isArray(parsed?.albums)) throw new Error('[albums] albums.json 缺少 albums 数组');
+    const existing = parsed.albums.map((album) => ({
+      ...album,
+      photos: Array.isArray(album.photos) ? album.photos : [],
+    }));
+    return { existing, prevText };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return { existing: [], prevText: '' };
+  }
+}
 
-  let addedAlbums = 0;
-  let removedAlbums = 0;
+/** 只计划相册、照片与文案变更。横图封面要等图片处理后才能决定。 */
+async function planAlbums(
+  photosDir: string,
+  source: Map<string, string[]>,
+  existing: AlbumConfig[],
+) {
+  const previous = new Map(existing.map((album) => [album.slug, album]));
+  const kept = existing.filter(({ slug }) => source.get(slug)?.length);
+  const removed = existing.filter(({ slug }) => !source.get(slug)?.length);
+  const added = [...source].filter(([slug, files]) => files.length && !previous.has(slug));
+  const ordered = [...kept.map(({ slug }) => slug), ...added.map(([slug]) => slug)];
+  const albums: AlbumConfig[] = [];
+  const details: string[] = [];
   let addedPhotos = 0;
   let removedPhotos = 0;
-  const albums: AlbumConfig[] = orderedSlugs.map((slug) => {
-    const files = Object.keys(manifest.photos[slug]).sort();
-    const prev = existingBySlug.get(slug);
-    const cover = pickLandscapeCover(slug, files, prev?.cover);
-    if (!prev) {
-      addedAlbums++;
-      addedPhotos += files.length;
-      return {
-        slug,
-        no: '',
-        date: '',
-        tags: [],
-        title: '',
-        description: '',
-        cover,
-        photos: files.map((file) => ({ file })),
-      };
-    }
-
-    const prevPhotos = Array.isArray(prev.photos) ? prev.photos : [];
-    const fileSet = new Set(files);
-    for (const photo of prevPhotos) {
-      if (!fileSet.has(photo.file)) removedPhotos++;
-    }
-    const prevByFile = new Map(prevPhotos.map((photo) => [photo.file, photo]));
+  let titlesChanged = false;
+  for (const album of removed) {
+    removedPhotos += album.photos.length;
+    titlesChanged ||= Boolean(album.title);
+    details.push(`移除 ${album.slug}（照片 -${album.photos.length}）`);
+  }
+  for (const slug of ordered) {
+    const files = source.get(slug) ?? [];
+    const prev = previous.get(slug);
+    const fields = await readAlbumMetadata(photosDir, slug);
+    const base = prev ?? {
+      slug,
+      no: '',
+      date: '',
+      tags: [],
+      title: '',
+      description: '',
+      cover: '',
+    };
+    const { album, changed } = mergeAlbumMetadata(base, fields);
+    titlesChanged ||= changed.includes('title');
+    const oldPhotos = new Map(prev?.photos.map((photo) => [photo.file, photo]));
+    let inserted = 0;
     const photos = files.map((file) => {
-      const kept = prevByFile.get(file);
-      if (!kept) addedPhotos++;
+      const kept = oldPhotos.get(file);
+      if (!kept) inserted++;
+      oldPhotos.delete(file);
       return kept ?? { file };
     });
-    return { ...prev, cover, photos };
-  });
-  removedAlbums = existing.filter((album) => !slugSet.has(album.slug)).length;
-
-  const text = `${JSON.stringify({ albums }, null, 2)}\n`;
-  if (text !== prevText) {
-    await writeFile(albumsPath, text);
+    addedPhotos += inserted;
+    removedPhotos += oldPhotos.size;
+    if (inserted || oldPhotos.size || changed.length) {
+      const metadata = changed.length ? `，文案 ${changed.join('、')}` : '';
+      details.push(
+        `${prev ? '更新' : '新增'} ${slug}（照片 +${inserted} -${oldPhotos.size}${metadata}）`,
+      );
+    }
+    albums.push({ ...album, photos });
   }
+  const summary = `相册 +${added.length} -${removed.length}，照片 +${addedPhotos} -${removedPhotos}`;
+  return { albums, details, summary, titlesChanged };
+}
+
+function reportAlbums(plan: Awaited<ReturnType<typeof planAlbums>>, previewOnly: boolean) {
   console.log(
-    `[albums] 同步 src/data/albums.json：相册 +${addedAlbums} -${removedAlbums}，照片 +${addedPhotos} -${removedPhotos}`,
+    `[albums] ${previewOnly ? '只读预览' : '同步 src/data/albums.json'}：${plan.summary}`,
   );
+  if (previewOnly) {
+    for (const detail of plan.details) console.log(`  ${detail}`);
+    console.log('[albums] 仅比较相册目录、照片文件名和文案，不检查图片内容及封面，不写入文件。');
+  }
+  if (plan.titlesChanged) {
+    console.log('[albums] 相册标题有变化，同步后请运行 bun run build:font 重新生成标题字体。');
+  }
 }
 
 interface HeroCandidate {
@@ -420,6 +453,7 @@ if (userMediaRoot) {
   }
 }
 if (!userMediaRoot || !mediaRootExists) {
+  if (preview) throw new Error('[albums] 请设置有效的 MEDIA_DIR 后再预览');
   console.log(
     userMediaRoot
       ? `[media] MEDIA_DIR 不存在（${userMediaRoot}），hero/相册产物已入库，跳过照片处理`
@@ -431,62 +465,38 @@ if (!userMediaRoot || !mediaRootExists) {
 
 const mediaRoot = userMediaRoot;
 
-/** 源目录里可处理的相册照片总数（目录缺失按 0 计） */
-async function countAlbumPhotos(dir: string): Promise<number> {
-  let count = 0;
-  try {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) count += (await listImages(path.join(dir, entry.name))).length;
-    }
-  } catch {
-    // 目录不存在按 0 计
-  }
-  return count;
-}
-
-/** 已入库配置里的 hero.slides 数与相册照片总数 */
-async function countExisting(): Promise<{ slides: number; photos: number }> {
-  const slides = await readFile(sitePath, 'utf8')
-    .then((text) => (JSON.parse(text) as SiteConfig).hero?.slides?.length ?? 0)
-    .catch(() => 0);
-  const photos = await readFile(albumsPath, 'utf8')
-    .then((text) => {
-      const parsed = JSON.parse(text) as { albums?: AlbumConfig[] };
-      return (parsed.albums ?? []).reduce(
-        (n, album) => n + (Array.isArray(album.photos) ? album.photos.length : 0),
-        0,
-      );
-    })
-    .catch(() => 0);
-  return { slides, photos };
-}
-
 timer.step('防清空校验');
-// 防清空保护：MEDIA_DIR 存在但 hero/ 或 photos/ 缺失/为空（多为指错了目录）时继续执行，
-// 会清空已入库的 public/media 产物、site.json 的 hero.slides 和 albums.json 的照片列表。
-// 只要会清空已有数据就中止，避免误删后又被 make deploy 提交。
-{
-  const sourceHeroCount = (await listImages(path.join(mediaRoot, 'hero'))).length;
-  const sourcePhotoCount = await countAlbumPhotos(path.join(mediaRoot, 'photos'));
-  const existing = await countExisting();
-  if (
-    (sourceHeroCount === 0 && existing.slides > 0) ||
-    (sourcePhotoCount === 0 && existing.photos > 0)
-  ) {
-    console.error(
-      `[media] 中止：MEDIA_DIR（${mediaRoot}）下的 hero/ 或 photos/ 缺失或为空，` +
-        `继续执行会清空已入库的照片产物和手填配置（hero.slides ${existing.slides} 张、相册照片 ${existing.photos} 张）。\n` +
-        '请确认 MEDIA_DIR 指向正确的照片源目录后重试。',
-    );
-    process.exit(1);
-  }
+const photosDir = path.join(mediaRoot, 'photos');
+const albumFiles = await scanAlbums(photosDir);
+const heroNames = await listImages(path.join(mediaRoot, 'hero'));
+const { existing, prevText } = await readAlbums();
+const sourcePhotoCount = [...albumFiles.values()].reduce((n, files) => n + files.length, 0);
+const existingPhotos = existing.reduce((n, album) => n + album.photos.length, 0);
+const existingSlides = await readFile(sitePath, 'utf8')
+  .then((text) => (JSON.parse(text) as SiteConfig).hero?.slides?.length ?? 0)
+  .catch((err) => {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return 0;
+  });
+if ((!heroNames.length && existingSlides > 0) || (!sourcePhotoCount && existingPhotos > 0)) {
+  console.error(
+    `[media] 中止：MEDIA_DIR（${mediaRoot}）下的 hero/ 或 photos/ 缺失或为空，` +
+      `继续执行会清空已入库的照片产物和手填配置（hero.slides ${existingSlides} 张、相册照片 ${existingPhotos} 张）。\n` +
+      '请确认 MEDIA_DIR 指向正确的照片源目录后重试。',
+  );
+  process.exit(1);
+}
+
+const plan = await planAlbums(photosDir, albumFiles, existing);
+if (preview) {
+  reportAlbums(plan, true);
+  process.exit(0);
 }
 
 // Hero backgrounds -> 2800px + 1600px WebP, content-hash named
 const heroCandidates: HeroCandidate[] = [];
 const heroSkipped: string[] = [];
 timer.step('hero 处理');
-const heroNames = await listImages(path.join(mediaRoot, 'hero'));
 const heroStartedAt = progressStart('media', 'hero', heroNames.length);
 let heroDone = 0;
 // hero 原图分辨率很大（如 7680×4320），并发数比相册更小以控制解码内存
@@ -558,22 +568,10 @@ if (heroNames.length > 0 && heroCandidates.length === 0) {
 
 // Album photos -> 600px thumb + 960px medium + 1800px large + 24px blurred placeholder,
 // content-hash named. The medium file is encoded from the external original, never from large.
-const photosDir = path.join(mediaRoot, 'photos');
-let albumSlugs: string[] = [];
-try {
-  albumSlugs = (await readdir(photosDir, { withFileTypes: true }))
-    .filter((e) => e.isDirectory())
-    .map((e) => e.name)
-    .sort();
-} catch {
-  albumSlugs = [];
-}
-
 timer.step('相册照片处理');
-for (const slug of albumSlugs) {
+for (const [slug, names] of albumFiles) {
   manifest.photos[slug] = {};
   const dir = path.join('photos', slug);
-  const names = await listImages(path.join(photosDir, slug));
   if (names.length === 0) continue;
   const startedAt = progressStart('media', dir, names.length);
   let done = 0;
@@ -634,6 +632,10 @@ for (const slug of albumSlugs) {
   progressDone('media', dir, names.length, '张', startedAt, outputBytes.get(dir));
 }
 
+// 生成图片可能耗时较长，不用旧快照覆盖这段时间手动修改的相册文案。
+if ((await readAlbums()).prevText !== prevText) {
+  throw new Error('[albums] 同步期间 albums.json 已更改，已中止清理和配置写入，请重新预览');
+}
 timer.step('清理陈旧产物');
 // 有源目录：清掉 hero/photos 中不在本次生成集合里的陈旧产物
 let staleCount = 0;
@@ -662,9 +664,18 @@ await writeFile(manifestPath, `${JSON.stringify(sortedManifest, null, 2)}\n`);
 timer.step('同步 hero.slides');
 await syncHeroSlides(heroCandidates, heroSkipped);
 timer.step('同步 albums.json');
-await syncAlbums();
+for (const album of plan.albums) {
+  album.cover = pickLandscapeCover(
+    album.slug,
+    album.photos.map(({ file }) => file),
+    album.cover,
+  );
+}
+const albumsText = `${JSON.stringify({ albums: plan.albums }, null, 2)}\n`;
+if (albumsText !== prevText) await writeFile(albumsPath, albumsText);
+reportAlbums(plan, false);
 console.log(
-  `[media] hero=${Object.keys(manifest.hero).length} albums=${albumSlugs.length} (source: ${mediaRoot})`,
+  `[media] hero=${Object.keys(manifest.hero).length} albums=${plan.albums.length} (source: ${mediaRoot})`,
 );
 const totalBytes = [...outputBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
 const sizeParts = [...outputBytes.entries()]

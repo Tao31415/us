@@ -10,13 +10,16 @@ test('音频源目录为空时中止，保留已发布的音频与歌单', () =>
     const track = join(dir, 'public/audio/demo.m4a');
     const list = join(dir, 'src/data/audio-manifest.json');
     const original = JSON.stringify({ tracks: [{ id: 'demo', src: 'audio/demo.m4a' }] });
+    const sidecar = join(audioDir, '._hidden.mp3');
+    await Bun.write(sidecar, 'not audio');
     await Bun.write(track, 'previous audio');
     await Bun.write(list, original);
-    const result = runScript(dir, 'optimize-audio.ts', [], { AUDIO_DIR: audioDir });
+    const result = runScript(dir, 'optimize-audio.ts', ['._hidden.mp3'], { AUDIO_DIR: audioDir });
     expect(result.code).not.toBe(0);
     expect(result.output).toContain('未匹配到任何曲目');
     expect(await Bun.file(list).text()).toBe(original);
     expect(await Bun.file(track).text()).toBe('previous audio');
+    expect(await Bun.file(sidecar).text()).toBe('not audio');
   }));
 
 test.skipIf(!Bun.which('ffmpeg') || !Bun.which('ffprobe'))(

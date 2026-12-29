@@ -27,5 +27,5 @@ export interface Album {
   photos: AlbumPhoto[];
 }
 
-// albums.json 是手写配置；显式标注类型，缺省的可选字段（no/date/tags/description 等）不写也不报错
+// albums.json 汇总素材目录和手填信息，允许缺省 no/date/tags/description 等可选字段。
 export const albums = albumsJson.albums as Album[];

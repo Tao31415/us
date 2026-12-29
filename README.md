@@ -13,15 +13,18 @@ make dev        # 按 MEDIA_DIR 预处理并同步数据，启动本地预览
 
 ## Make 快捷命令
 
-| 命令                | 说明                                                                       |
-| ------------------- | -------------------------------------------------------------------------- |
-| `make dev`          | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
-| `make check-hero`   | 快速照片检查：hero 照片必须是横图（宽 > 高）                               |
-| `make media`        | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
-| `make videos`       | 生成独立视频清单与多尺寸 WebP，`REFRESH=1` 可刷新自动获取的封面            |
-| `make check-videos` | 离线校验视频配置、链接、清单与图片                                         |
-| `make audio`        | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
-| `make deploy`       | 仅照片变更的快速部署：check-hero → commit → push                           |
+| 命令                 | 说明                                                                       |
+| -------------------- | -------------------------------------------------------------------------- |
+| `make dev`           | 快速本地预览（传 `MEDIA_DIR` → 预处理同步 → `astro dev`）                  |
+| `make check-hero`    | 快速照片检查：hero 照片必须是横图（宽 > 高）                               |
+| `make preview-media` | 只读预览相册、照片增删和文案字段变化，不生成图片                           |
+| `make media`         | 预处理原图 → `public/media`，并同步 manifest / `site.json` / `albums.json` |
+| `make videos`        | 生成独立视频清单与多尺寸 WebP，`REFRESH=1` 可刷新自动获取的封面            |
+| `make check-videos`  | 离线校验视频配置、链接、清单与图片                                         |
+| `make audio`         | 快速音频处理：AUDIO_DIR 源 → public/audio m4a（入库，需 ffmpeg）           |
+| `make check-hidden`  | 统计素材目录中的 AppleDouble、孤立文件和 `.DS_Store` 占用                  |
+| `make clean-hidden`  | 预览可清理的文件，命令行显式追加 `APPLY=1` 才删除                          |
+| `make deploy`        | 仅照片变更的快速部署：check-hero → commit → push                           |
 
 快速部署可自定义提交信息（默认模板 `photos: update photos YYYY-MM-DD`）：
 
@@ -60,6 +63,7 @@ bun run test:all                              # 快速回归 → 构建 → 产�
 | 视频封面        | 仓库内 `src/media/covers/`（手选图或 B 站缓存）  | 同左、`public/media/covers/**`、`src/data/video-manifest.json`                  |
 
 ```sh
+make preview-media MEDIA_DIR=/path/to/media  # 先核对相册变更
 make media MEDIA_DIR=/path/to/media   # 原图 → WebP
 make audio AUDIO_DIR=/path/to/music   # 音频源 → AAC 64k m4a
 ```
@@ -136,6 +140,7 @@ bun run build:font "额外文字"
 
 - `hero/`：hero 轮播图
 - `photos/<slug>/`：相册照片
+- `photos/<slug>/index.json`：可选的相册文案，示例见下文
 
 `make media` 运行 `scripts/optimize-images.ts`（sharp）生成到 `public/media/`：
 
@@ -148,13 +153,24 @@ bun run build:font "额外文字"
 - 同步 `src/data/site.json` 的 `hero.slides`：删除源目录已删除/非横图的 slide，自动补上新增横图；
   已有 slide 的顺序、`grayscale`/`focus` 等手填字段保留，其余 `site.json` 字段不动
 - 若 hero 源照片全为竖图或方图，脚本会在清理旧产物及写入配置前中止
-- 同步 `src/data/albums.json`：删除源目录已不存在的相册/照片，自动补上新增的相册/照片；
-  已有相册的 `title`/`date`/`description`/`tags`/图注等手填内容与顺序保留，
-  新相册的 `title`/`no`/`date`/`tags`/`description` 留空待手填
+- 同步 `src/data/albums.json` 时按源目录增删相册和照片，保留已有相册的顺序与同名照片的图注和替代文字。
+  目录改名按旧册移除、新册添加处理。只有文案的空目录不会新建相册。
 
 这些产物**提交入库**：`public/media/` 与 `media-manifest.json` 是生成产物，不要手改；
-`site.json` / `albums.json` 里的标题、日期、描述、图注等手填字段由你维护（同步时会保留），
-其中 `hero.slides` 与相册/照片列表会在每次 `make media` 时按源目录同步。
+`site.json` / `albums.json` 中的轮播、相册和照片列表随素材同步。切换到另一块盘或整理相册后，
+先运行 `make preview-media`。即使源目录不为空，`make media` 和 `make dev` 也会移除源目录缺少的相册和旧产物。
+
+### 相册文案与隐藏文件
+
+可在 `MEDIA_DIR/photos/<slug>/index.json` 里维护文案。只写一个字段也可以。
+
+```json
+{ "title": "海边漫步", "description": "沿着海岸线走到日落。" }
+```
+
+- `title`、`description`、`date`、`no` 接受非空字符串，`tags` 接受非空字符串数组。有效字段优先于 `albums.json`，缺失或空值保留已有字段，新册缺省留空。格式错误会警告并回退。标题变化后执行 `bun run build:font`。
+- `make check-hidden` 只统计，`make clean-hidden` 列出候选。确认可以丢弃扩展属性、资源叉及 Finder 设置后，才运行 `make clean-hidden APPLY=1`。只检查照片时传入 `AUDIO_DIR=''`，只检查音频时传入 `MEDIA_DIR=''`。预览和执行时使用相同的目录参数。
+- 正常处理不会清理源目录。详见[相册同步与素材目录清理](docs/media-sync.md)。
 
 ### 影像与视频封面
 
@@ -225,7 +241,7 @@ bun run build:font "额外文字"
 ### 维护构图和图注
 
 - 人物在手机上被裁切时，可为对应横图单独设置 手机焦点 `mobileFocus`（见上方 hero 配置）。它只影响 900px 及以下的布局。
-- 在 `src/data/albums.json` 中按相册填写 `date`（确认过的月份或日期）与 `description`（一句旅途记忆），按照片填写 `alt`（画面描述）和 `caption`（展示图注）。缺少图注时缩略图底部保留原色。
+- 在相册的 `index.json` 或 `src/data/albums.json` 中填写 `date`（确认过的月份或日期）与 `description`（一句旅途记忆）。在 `albums.json` 中按照片填写 `alt`（画面描述）和 `caption`（展示图注）。缺少图注时缩略图底部保留原色。
 - 相册日期用于展示。日历依次读取 EXIF 的 DateTimeOriginal、DateTimeDigitized 和 DateTime，使用首个有效的拍摄日。缺少有效日期的照片归到“未标记日期”，也保留在原相册。
 
 开发与回归可参阅 [AGENTS.md](AGENTS.md) 和 [布局问题及验证记录](docs/layout-issues.md)。

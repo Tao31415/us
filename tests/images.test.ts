@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, unlink } from 'node:fs/promises';
+import { mkdir, readdir, stat, symlink, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { runScript, withWorkspace } from './workspace';
@@ -167,6 +167,191 @@ test('相册增删同步保留标题、图注和顺序，清理废弃图片，�
     expect(media(dir).code).toBe(0);
     expect(await Bun.file(list).text()).toBe(saved);
     expect(await Bun.file(manifest).text()).toBe(metadata);
+  }));
+
+test('相册文案按有效字段覆盖，新相册导入标题，保留已有顺序、封面、图注和其他字段', () =>
+  withWorkspace(async (dir) => {
+    await setup(dir);
+    const config = join(dir, 'src/data/albums.json');
+    const initial = await Bun.file(config).json();
+    const demo = initial.albums[0];
+    Object.assign(demo, {
+      title: '旧标题',
+      description: '旧描述',
+      no: '09',
+      tags: ['旧'],
+      custom: 1,
+    });
+    Object.assign(demo.photos[0], { caption: '云海', alt: '清晨' });
+    await Bun.write(config, JSON.stringify(initial));
+    await photo(dir, 'photos/demo/added.jpg');
+    const index = join(dir, 'input/photos/demo/index.json');
+    const source = JSON.stringify({
+      title: '  新标题  ',
+      description: '   ',
+      no: '',
+      date: '2026.12',
+      tags: [' 旅行 ', '海边'],
+      slug: 'jump',
+      cover: 'added.jpg',
+      photos: [],
+      custom: 2,
+      unexpected: 'ignored',
+    });
+    await Bun.write(index, source);
+    await photo(dir, 'photos/abc/a.jpg');
+    await Bun.write(
+      join(dir, 'input/photos/abc/index.json'),
+      '{"title":"海边漫步","description":""}',
+    );
+    await Bun.write(join(dir, 'input/photos/empty/index.json'), '{"title":"仅文案"}');
+    const result = media(dir);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('bun run build:font');
+    const saved = await Bun.file(config).text();
+    const { albums } = JSON.parse(saved);
+    expect(albums).toEqual([
+      {
+        slug: 'demo',
+        title: '新标题',
+        description: '旧描述',
+        date: '2026.12',
+        no: '09',
+        tags: ['旅行', '海边'],
+        custom: 1,
+        cover: 'photo.jpg',
+        photos: [{ file: 'added.jpg' }, { file: 'photo.jpg', caption: '云海', alt: '清晨' }],
+      },
+      {
+        slug: 'abc',
+        title: '海边漫步',
+        description: '',
+        date: '',
+        no: '',
+        tags: [],
+        cover: 'a.jpg',
+        photos: [{ file: 'a.jpg' }],
+      },
+    ]);
+    expect(await Bun.file(index).text()).toBe(source);
+    expect(media(dir).output).not.toContain('bun run build:font');
+    expect(await Bun.file(config).text()).toBe(saved);
+    await unlink(index);
+    expect(media(dir).code).toBe(0);
+    expect(await Bun.file(config).text()).toBe(saved);
+  }));
+
+test('相册文案解析错误、无效字段和空值保留旧数据，错误不泄露文案，合法字段继续同步', () =>
+  withWorkspace(async (dir) => {
+    await setup(dir);
+    const index = join(dir, 'input/photos/demo/index.json');
+    const config = join(dir, 'src/data/albums.json');
+    await Bun.write(index, '{"title":"原名","tags":["原标签"],"no":"08","description":"原文"}');
+    expect(media(dir).code).toBe(0);
+    const saved = await Bun.file(config).text();
+    for (const broken of ['{"title":"不可出现在日志中"', '[]', 'null']) {
+      await Bun.write(index, broken);
+      const result = media(dir);
+      expect(result.code).toBe(0);
+      expect(result.output).toContain('photos/demo/index.json');
+      expect(result.output).not.toContain('不可出现在日志中');
+      expect(await Bun.file(config).text()).toBe(saved);
+    }
+    await Bun.write(index, '{"title":42,"no":null,"description":"新文案","tags":["新",5]}');
+    const mixed = media(dir);
+    expect(mixed.code).toBe(0);
+    expect(mixed.output).toContain('photos/demo/index.json');
+    expect(mixed.output).not.toContain('bun run build:font');
+    expect((await Bun.file(config).json()).albums[0]).toMatchObject({
+      title: '原名',
+      no: '08',
+      description: '新文案',
+      tags: ['原标签'],
+    });
+    await Bun.write(index, '{"title":" ","tags":[]}');
+    expect(media(dir).code).toBe(0);
+    expect((await Bun.file(config).json()).albums[0].tags).toEqual(['原标签']);
+  }));
+
+test('忽略隐藏相册、伴随文件和符号链接，隐藏照片不能绕过防清空检查', () =>
+  withWorkspace(async (dir) => {
+    await setup(dir);
+    const root = join(dir, 'input/photos');
+    await photo(dir, 'photos/.cache/ignored.jpg');
+    await Bun.write(join(root, 'demo/._index.json'), '{"title":"隐藏文件"}');
+    await Bun.write(join(root, 'demo/._photo.jpg'), 'not a photo');
+    await Bun.write(join(dir, 'outside.json'), '{"title":"外部文案"}');
+    await symlink(join(dir, 'outside.json'), join(root, 'demo/index.json'));
+    await symlink(join(root, '.cache'), join(root, 'linked'));
+    const config = join(dir, 'src/data/albums.json');
+    const saved = await Bun.file(config).text();
+    expect(media(dir).code).toBe(0);
+    expect(await Bun.file(config).text()).toBe(saved);
+    const manifest = await Bun.file(join(dir, 'src/data/media-manifest.json')).json();
+    expect(Object.keys(manifest.photos)).toEqual(['demo']);
+    await unlink(join(root, 'demo/photo.jpg'));
+    const result = media(dir);
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain('缺失或为空');
+    expect(await Bun.file(config).text()).toBe(saved);
+  }));
+
+test('只读预览不动已有文件，逐相册增减和文案变更与正式同步一致', () =>
+  withWorkspace(async (dir) => {
+    await setup(dir);
+    const config = join(dir, 'src/data/albums.json');
+    const initial = await Bun.file(config).json();
+    initial.albums[0].photos.push({ file: 'old.jpg' });
+    initial.albums.push({ slug: 'gone', title: '旧相册', photos: [{ file: 'deleted.jpg' }] });
+    await Bun.write(config, JSON.stringify(initial));
+    await Bun.write(join(dir, 'input/photos/demo/index.json'), '{"description":"此文案不应输出"}');
+    await Bun.write(join(dir, 'public/media/photos/gone/old.webp'), 'stale');
+    await photo(dir, 'photos/demo/new.jpg');
+    await photo(dir, 'photos/travel/extra.jpg');
+    const snapshot = async () => {
+      const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) =>
+        e.isFile(),
+      );
+      return Promise.all(
+        files
+          .map((e) => join(e.parentPath, e.name))
+          .sort()
+          .map(async (file) => [
+            file,
+            (await stat(file)).mtimeMs,
+            Bun.hash(await Bun.file(file).bytes()),
+          ]),
+      );
+    };
+    const preview = () =>
+      runScript(dir, 'optimize-images.ts', ['--preview'], { MEDIA_DIR: join(dir, 'input') });
+    const before = await snapshot();
+    const report = preview();
+    expect(report.code).toBe(0);
+    const summary = '相册 +1 -1，照片 +2 -2';
+    expect(report.output).toContain(summary);
+    expect(report.output).toContain('更新 demo（照片 +1 -1，文案 description）');
+    expect(report.output).toContain('新增 travel（照片 +1 -0）');
+    expect(report.output).toContain('移除 gone（照片 -1）');
+    expect(report.output).not.toContain('此文案不应输出');
+    expect(report.output).toContain('bun run build:font');
+    expect(await snapshot()).toEqual(before);
+    const result = media(dir);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain(summary);
+    expect(preview().output).toContain('相册 +0 -0，照片 +0 -0');
+    expect(preview().output).not.toContain('bun run build:font');
+  }));
+
+test('预览跳过解码、拒绝缺失的源目录及拼错的参数', () =>
+  withWorkspace(async (dir) => {
+    const env = { MEDIA_DIR: join(dir, 'input') };
+    const preview = () => runScript(dir, 'optimize-images.ts', ['--preview'], env);
+    expect(preview().code).not.toBe(0);
+    await Bun.write(join(dir, 'input/photos/demo/fake.jpg'), 'synthetic');
+    expect(preview().code).toBe(0);
+    expect(runScript(dir, 'optimize-images.ts', ['--prevew'], env).code).not.toBe(0);
+    expect(await Bun.file(join(dir, 'src/data/albums.json')).exists()).toBe(false);
   }));
 
 test('EXIF 逐项跳过空白和不存在的日期，保留有效备选与闰日', () =>
