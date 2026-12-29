@@ -1,3 +1,77 @@
+# 日历相册四阶段优化交接
+
+## 1. 当前总目标与验收标准
+
+完成日历操作、照片日历与分享、时间线与触屏、静态分片与资源释放四阶段优化，保留原有日期链接、首页与相册行为，两个浏览器引擎通过验收。四阶段均已本地完成。未提交、推送或部署。下面旧记录仅供参考。
+
+## 2. 已完成改动清单
+
+- `docs/calendar-improvements.md` 记录清单、取舍、基线和验收。`README.md` 更新浏览和分享说明。`HANDOFF.md` 记录本次续接。
+- `src/lib/calendar.ts` 的 moveCalendarDate 处理日期键盘移动。`src/scripts/music-player.js` 的 initMusicPlayer 与 `src/scripts/lightbox.js` 的 createLightbox、cancelDayViewer、waitForLightbox 处理焦点和异步关闭。`src/scripts/gallery-mode.js` 与 `src/scripts/day-position.js` 的 trackDayPosition 跟随最后看的照片、切日和转屏。
+- `src/components/CalendarDialog.astro`、`src/scripts/calendar-dialog.js` 与 `src/styles/global.css` 实现月历缩略图、进度、相册链接和加载失败重试。`src/scripts/calendar-history.js` 的 calendarHistory、`src/scripts/calendar-share.js` 的 registerPhotoShare 管理单张链接及历史。
+- `src/scripts/calendar-browse.js` 的 buildTimeline、enableCalendarSwipe 提供时间线与轻扫切换，支持最近拍摄日、未标记日期。
+- `src/lib/calendar-data.ts` 的 calendarFiles 与 `src/pages/calendar/[key].json.ts` 输出静态目录和分组。`src/scripts/day-grid.js` 的 mountDayGrid 和 `src/scripts/photo-preview.js` 的 photoPreviewObserver 管理分批渲染和观察器释放。
+- `tests/calendar.test.ts`、`tests/assets.test.ts`、`tests/browser.e2e.ts` 覆盖以上行为。在此前日历基础上继续工作，原有 `scripts/optimize-images.ts`、`src/layouts/BaseLayout.astro`、`src/scripts/hero.js` 与 `tests/images.test.ts` 变动保留。
+
+## 3. 已运行验证与真实结果
+
+- Bun 1.5.0。`bun run format`、`bun run format:check`、`bun --bun run check` 通过。类型检查 54 个文件无错误、警告或提示。Biome 保留两条原有的配置提示。
+- `bun --bun run test:all` 通过，基础 25 项，构建 4 页，产物 7 项，Chromium 54 项。临时安装 WebKit 并运行 `TEST_WEBKIT=1 bun --bun run test:e2e`，54 项全部通过。两引擎各验证 13 组视口。无未解决测试失败，未验证真机 Safari 和线上部署。
+- 本地首页 HTML 从 181,002 降至 104,533 字节。日历目录 4,225 字节，按需读取。25 个拍摄日共 301 张，另有 25 张无日期，覆盖相册全部 326 张。
+
+### 本地预览复核
+
+- `make -n dev` 的有效原图配置在本次环境中为路径不存在，跳过同步。环境和挂载可能变动，普通 `make dev` 可能执行同步。
+- `make -n dev MEDIA_DIR=''` 展开为 `MEDIA_DIR="" bun dev`，可跳过原图同步。使用临时目录及合成 WebP 跑 `scripts/optimize-images.ts`，原图路径不存在与变量为空时均退出 0；目录存在但为空时触发防清空保护，退出 1。三次均逐字节确认两份 WebP 和三份配置不变。未用真实原图运行同步，未启动常驻预览。
+- 代码依据为 `scripts/optimize-images.ts:446-466`、`scripts/optimize-images.ts:502-519` 和 `scripts/optimize-images.ts:668-679`。若源目录存在且仅部分缺图，仍可能清理旧产物。只看站点时推荐显式清空 MEDIA_DIR。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 功能验收已完成。继续前核对 `git status --short --branch` 和 `git diff --check`，注意新文档、脚本和静态端点尚未跟踪。
+2. 用户要求发布时再处理正常代码提交、推送和部署验证。没有发布要求时无需额外操作。
+
+## 5. 关键约束与已排雷结论
+
+- 不碰仓库外原始素材和入库媒体，不走照片专用的 make deploy。完整测试使用 Bun 与 Biome。临时 WebKit 目录不作为项目依赖。
+- 单张分享标识取自相册目录和文件名，不取列表序号。旧版日期地址继续有效。无日期组使用 date=undated。灯箱打开前历史记录和异步请求要一起考虑，浏览器后退导致的关闭不能再弹出新记录。
+- 日期加载为异步操作，需等待对应视图就绪再读取张数。长列表首帧保留所有链接和比例，再按帧补图。不要恢复为首页内联整份照片数据。
+
+---
+
+# 日历相册交接
+
+## 1. 当前总目标与验收标准
+
+完成日历选月、切日、日期分享和逐层后退，解决慢网错图、背景操作、播放器按键冲突和预览范围问题，确保本地检查及两套浏览器测试通过。已完成本地验收，未提交、推送或部署。
+
+## 2. 已完成改动清单
+
+- `src/lib/calendar.ts` 新增 isCalendarDate、shiftMonth 和 monthGrid。`scripts/optimize-images.ts` 的 exifDate 逐项校验真实日期后回退。
+- `src/components/CalendarDialog.astro` 和 `src/scripts/calendar-dialog.js` 的 initCalendarDialog、renderMonth、dayPhoto、copyDay 实现有图月份、日期计数、连续切日、吸顶工具栏、当日链接与手动复制、焦点恢复。只在打开时解析索引并按需拼接 srcset。
+- `src/layouts/BaseLayout.astro` 在 ClientRouter 之前引入 `src/scripts/calendar-history.js`。calendarHistory 管理首页、月历、当日、灯箱的历史记录及分享直达。
+- `src/scripts/lightbox.js` 的 createLightbox、cancelDayViewer 和 restoreDayViewer 处理关闭与前进、加载失败。`src/scripts/music-player.js` 的 initMusicPlayer 单独消费 Esc，`src/scripts/hero.js` 的 tick 在弹窗打开时暂停轮播。
+- `src/scripts/photo-preview.js` 的 initPhotoPreviews 支持指定观察根。`src/scripts/gallery-mode.js` 的 visibleArea 扣除吸顶栏。`src/styles/global.css` 调整日历、当日工具栏、底页滚动及照片锚点。
+- `tests/calendar.test.ts`、`tests/images.test.ts`、`tests/browser.e2e.ts` 覆盖日期规则、EXIF 和真实操作。`README.md` 已更新使用说明。本次交接保留上一轮记录。
+
+## 3. 已运行验证与真实结果
+
+- Bun 1.5.0。`bun run format` 和 `bun run format:check` 通过，Biome 仍提示配置版本及 recommended 弃用。`bun --bun run check` 检查 48 个文件，0 错误、警告及提示。
+- `bun --bun run test:all` 通过，快速回归 24 项，构建成功，产物检查 6 项，Chromium 41 项。`TEST_WEBKIT=1 bun --bun run test:e2e` 41 项通过，使用临时安装的 WebKit。无剩余失败。
+- 两种引擎各测 11 组视口，含 320px、900px 两侧及 915×412，工具栏无水平溢出或被遮挡。日历仍有 25 个日期和 301 张照片，首页 HTML 从 217,099 降至 181,002 字节。未测真机 Safari 或线上部署。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 当前实现已验收。继续工作时先运行 `git status --short` 与 `git diff --check`，注意三个新增文件尚未跟踪。
+2. 若用户要求发布，再按代码变更流程处理提交与推送。没有发布任务时无需额外操作。
+
+## 5. 关键约束与已排雷结论
+
+- 不动仓库外原始照片、音乐与现有媒体产物。使用 Bun 和 Biome。当前包含代码变更，不能走 make deploy。复测 WebKit 可用 `bunx --bun playwright install webkit`。
+- Chromium 的 window popstate 监听必须先于 Astro 注册，仅设置捕获阶段仍可能导致整页替换。右栏定位要预留图片比例，在照片链接设置 scroll-margin 而非给吸顶按钮所在容器统一设置 scroll-padding。400px 预览观察根要指向当日弹窗。
+- 临时浏览器与探测脚本已清理。静态分享地址使用 /us/?date=YYYY-MM-DD，首页入口保留 #calendar。此前的交接仅作历史参考。
+
+---
+
 # 旅行相册与 GitHub Actions 运行时交接
 
 ## 1. 当前总目标与验收标准

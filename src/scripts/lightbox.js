@@ -1,7 +1,10 @@
 import PhotoSwipeLightbox from 'photoswipe/lightbox';
+import { registerPhotoShare } from './calendar-share.js';
 import { revealPhoto } from './photo-preview.js';
 
 const instances = new Map();
+// 后退触发的异步关闭不能再弹出之后前进的记录。
+const cancelledViewers = new WeakSet();
 let heroOrigin = null;
 
 // 动态导入 PhotoSwipe 期间也要暂停轮播，否则点选照片和打开照片可能不一致。
@@ -45,10 +48,21 @@ function getThumbBounds(bounds, data, index) {
 }
 
 function createLightbox(gallerySelector) {
+  const gallery = document.querySelector(gallerySelector);
   const lightbox = new PhotoSwipeLightbox({
     gallery: gallerySelector,
+    // 日历可以在动态导入期间切日，避免预加载器继续持有上一组节点。
+    preloadFirstSlide: gallerySelector !== '#day-photos',
     children: 'a[data-pswp]',
-    pswpModule: () => import('photoswipe'),
+    pswpModule: () =>
+      import('photoswipe').catch(() => {
+        // PhotoSwipe 等动态模块完成后才检查 shouldOpen。拒绝时也要结束等待，
+        // 否则轮播和键盘会一直认为仍在看图。
+        if (!lightbox.shouldOpen) return;
+        lightbox.shouldOpen = false;
+        heroOrigin = null;
+        gallery.dispatchEvent(new Event('lightbox:error'));
+      }),
     bgOpacity: 0.94,
     showHideAnimationType: 'zoom',
     showAnimationDuration: 320,
@@ -56,6 +70,26 @@ function createLightbox(gallerySelector) {
     zoomAnimationDuration: 280,
     easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
   });
+
+  lightbox.on('keydown', (event) => {
+    if (event.originalEvent.target.closest?.('[data-player].is-open, .calendar-share input'))
+      event.preventDefault();
+  });
+
+  if (gallerySelector === '#day-photos') {
+    lightbox.on('uiRegister', () => registerPhotoShare(lightbox.pswp));
+    lightbox.on('change', () => {
+      gallery.dispatchEvent(
+        new CustomEvent('lightbox:change', { detail: lightbox.pswp.currIndex }),
+      );
+    });
+    lightbox.on('close', () => {
+      if (!cancelledViewers.has(lightbox.pswp)) gallery.dispatchEvent(new Event('lightbox:close'));
+    });
+    lightbox.on('destroy', () => {
+      lightbox.options.dataSource = undefined;
+    });
+  }
 
   lightbox.addFilter('thumbBounds', getThumbBounds);
   lightbox.addFilter('placeholderSrc', (src, content) => {
@@ -102,12 +136,32 @@ export function initLightbox() {
 
 export function waitForLightbox() {
   const pswp = window.pswp;
+  if (pswp?.isDestroying || cancelledViewers.has(pswp)) {
+    return new Promise((resolve) => pswp.on('destroy', resolve));
+  }
   if (pswp?.opener.isOpening) {
     return new Promise((resolve) => pswp.on('openingAnimationEnd', resolve));
   }
-  if (pswp?.isDestroying) {
-    return new Promise((resolve) => pswp.on('destroy', resolve));
+}
+
+export function cancelDayViewer() {
+  const lightbox = instances.get('#day-photos');
+  if (!lightbox) return;
+  lightbox.shouldOpen = false;
+  const viewer = lightbox.pswp;
+  if (!viewer) {
+    lightbox.options.dataSource = undefined;
+    return;
   }
+  if (viewer.isDestroying || cancelledViewers.has(viewer)) return;
+  cancelledViewers.add(viewer);
+  if (viewer.opener.isOpening) {
+    viewer.on('openingAnimationEnd', () => queueMicrotask(() => viewer.close()));
+  } else viewer.close();
+}
+
+export function restoreDayViewer(index) {
+  instances.get('#day-photos')?.loadAndOpen(index);
 }
 
 export function teardownLightbox() {

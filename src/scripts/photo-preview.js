@@ -37,8 +37,15 @@ export function preloadSlides(slides, index, advance) {
 }
 
 // 网格在随机重排后才观察位置，避免浏览器按重排前后两种顺序重复预取。
-export function initPhotoPreviews(root) {
+export function initPhotoPreviews(root, scrollRoot = null) {
   const images = root.querySelectorAll('img[data-preview]');
+  if (!images.length) return;
+  const previews = photoPreviewObserver(scrollRoot);
+  images.forEach(previews.observe);
+  return previews.disconnect;
+}
+
+export function photoPreviewObserver(scrollRoot) {
   const prepare = (img) => {
     if (img.hasAttribute('src')) return;
     if (img.dataset.preview)
@@ -47,11 +54,7 @@ export function initPhotoPreviews(root) {
     img.src = img.dataset.src;
     revealPhoto(img);
   };
-  if (!images.length) return;
-  if (!('IntersectionObserver' in window)) {
-    images.forEach(prepare);
-    return;
-  }
+  if (!('IntersectionObserver' in window)) return { observe: prepare, disconnect() {} };
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -60,8 +63,7 @@ export function initPhotoPreviews(root) {
         prepare(entry.target);
       }
     },
-    { rootMargin: '400px' },
+    { root: scrollRoot, rootMargin: '400px' },
   );
-  for (const img of images) observer.observe(img);
-  return () => observer.disconnect();
+  return { observe: (img) => observer.observe(img), disconnect: () => observer.disconnect() };
 }

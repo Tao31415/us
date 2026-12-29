@@ -146,6 +146,7 @@ export function initMusicPlayer() {
 
   toggle.addEventListener('click', () => {
     setOpen(panel.hidden);
+    if (!panel.hidden) toggle.focus({ preventScroll: true });
   });
 
   close?.addEventListener('click', () => setOpen(false));
@@ -221,13 +222,23 @@ export function initMusicPlayer() {
     paintProgress();
   });
 
-  // 空格键在播放器获得焦点时切换播放
-  root.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !panel.hidden) {
-      setOpen(false);
-      toggle.focus();
-    }
+  // PhotoSwipe 默认将所有外部焦点拉回灯箱。仅豁免浮在灯箱上方的播放器。
+  root.addEventListener('focusin', (event) => {
+    if (window.pswp) event.stopPropagation();
   });
+  // 播放器在当日照片和灯箱上方，一次 Esc 只收起当前面板。
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && !panel.hidden && (window.pswp || root.contains(e.target))) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        toggle.focus({ preventScroll: true });
+      }
+    },
+    true,
+  );
 
   // 点击面板外部收起
   document.addEventListener('pointerdown', (e) => {

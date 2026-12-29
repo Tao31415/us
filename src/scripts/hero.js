@@ -71,7 +71,8 @@ export function initHero() {
   }
 
   function tick() {
-    if (paused || document.hidden || isViewingPhoto()) return;
+    if (paused || document.hidden || isViewingPhoto() || document.querySelector('dialog[open]'))
+      return;
     if (hero.getBoundingClientRect().bottom > 0) show(index + 1, index + 1 >= slides.length);
   }
 

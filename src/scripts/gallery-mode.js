@@ -1,9 +1,14 @@
+function visibleArea(scroller) {
+  const bounds = scroller?.getBoundingClientRect();
+  const top =
+    scroller?.querySelector('.day-toolbar')?.getBoundingClientRect().bottom ?? bounds?.top ?? 0;
+  const bottom = bounds?.bottom ?? window.innerHeight;
+  return { top, bottom, center: (top + bottom) / 2 };
+}
+
 // 只在切换布局时测量，取当前视口中线附近的一张作为锚点。
 function findAnchor(grid, scroller, lastViewed) {
-  const bounds = scroller?.getBoundingClientRect();
-  const top = bounds?.top ?? 0;
-  const bottom = bounds?.bottom ?? window.innerHeight;
-  const center = (top + bottom) / 2;
+  const { top, bottom, center } = visibleArea(scroller);
   // 同一行可能有两张照片。优先跟随最近打开且仍在屏幕内的那一张。
   if (lastViewed?.isConnected) {
     const rect = lastViewed.getBoundingClientRect();
@@ -31,6 +36,12 @@ export function initGalleryModes() {
     if (!grid) continue;
     const scroller = grid.closest('dialog');
     let lastViewed;
+    grid.addEventListener('gallery:clear', () => {
+      lastViewed = undefined;
+    });
+    grid.addEventListener('lightbox:change', (event) => {
+      lastViewed = grid.querySelectorAll('a[data-pswp]')[event.detail];
+    });
     grid.addEventListener('click', (event) => {
       lastViewed = event.target.closest('a[data-pswp]');
     });
@@ -44,8 +55,7 @@ export function initGalleryModes() {
       }
       if (anchor) {
         const rect = anchor.getBoundingClientRect();
-        const bounds = scroller?.getBoundingClientRect();
-        const center = bounds ? bounds.top + bounds.height / 2 : window.innerHeight / 2;
+        const { center } = visibleArea(scroller);
         (scroller ?? window).scrollBy({
           top: rect.top + rect.height / 2 - center,
           behavior: 'instant',

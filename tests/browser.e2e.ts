@@ -462,6 +462,7 @@ test.skipIf(!dated.length)('移动端日历切月后能查看当天全部照片�
   await page.locator('[data-calendar-open]').click();
   const calendar = page.locator('#calendar-dialog[open]');
   const month = calendar.locator('#calendar-month-title');
+  await month.waitFor();
   const initial = await month.textContent();
   await calendar.locator('[data-month-next]').click();
   expect(await month.textContent()).not.toBe(initial);
@@ -474,7 +475,8 @@ test.skipIf(!dated.length)('移动端日历切月后能查看当天全部照片�
   const expected = dated.filter((p) => p.date === latest).map((p) => p.src);
   expect(expected.length).toBeGreaterThan(0);
   await calendar.locator(`.calendar-day--has[data-date="${latest}"]`).click();
-  const day = page.locator('#day-dialog[open]');
+  const day = page.locator('#day-dialog[open][aria-busy=false]');
+  await day.waitFor();
   const links = day.locator('a[data-pswp]');
   const actual = await links.evaluateAll((nodes) => nodes.map((link) => link.getAttribute('href')));
   expect(actual).toHaveLength(expected.length);
@@ -905,6 +907,7 @@ test('照片操作均有可读名称，首图支持回车和关闭后焦点恢�
   await page.locator('[data-calendar-open]').click();
   await page.locator('.calendar-day--has').first().click();
   const day = page.locator('#day-photos');
+  await day.locator('a').first().waitFor();
   expect(await day.getByRole('link').count()).toBeGreaterThan(0);
   expect(await day.getByRole('link', { name: '', exact: true }).count()).toBe(0);
 });
@@ -971,6 +974,7 @@ test.skipIf(!dated.length)('日历双列总览保留照片和看图顺序', asyn
   await page.locator('.calendar-day--has').last().click();
   const dialog = page.locator('#day-dialog');
   const photos = dialog.locator('a[data-pswp]');
+  await photos.first().waitFor();
   const count = await photos.count();
   const overview = dialog.getByRole('button', { name: '总览', exact: true });
   expect(await overview.isVisible()).toBe(count > 1);
@@ -1069,4 +1073,693 @@ test.skipIf(!bigAlbum)('总览中刚查看的右栏照片在切回大图后仍�
       return r.top < innerHeight && r.bottom > 110;
     }),
   ).toBe(true);
+});
+
+const calendarDates = [...new Set(dated.map((row) => row.date))].sort();
+const calendarMonths = [...new Set(calendarDates.map((date) => date.slice(0, 7)))];
+const lastDate = calendarDates.at(-1) ?? '';
+const photoModule = /\/photoswipe[^/]*\.js(?:\?.*)?$/;
+
+async function openCalendarDay(date = lastDate) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  if (date.slice(0, 7) !== lastDate.slice(0, 7))
+    await page.locator('[data-month-picker]').selectOption(date.slice(0, 7));
+  await page.locator(`[data-date="${date}"]`).click();
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+}
+
+test.skipIf(!dated.length)(
+  '日历慢网退出时取消待打开的大图，即使返回后改选无照片的日期',
+  async () => {
+    const release = Promise.withResolvers<void>();
+    await page.route(photoModule, async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+    await openCalendarDay();
+    const pending = page.waitForRequest(photoModule);
+    await page.locator('#day-photos a').first().click();
+    await pending;
+    await page.locator('[data-open-calendar]').click();
+    await page.locator('[data-month-next]').click();
+    await page.locator('button.calendar-day').first().click();
+    await page.locator('.day-empty').waitFor();
+    const finished = page.waitForResponse(photoModule);
+    release.resolve();
+    await (await finished).finished();
+    await page.waitForFunction(() =>
+      performance
+        .getEntriesByType('resource')
+        .some((entry) => entry.name.includes('photoswipe') && entry.name.includes('.js')),
+    );
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    expect(await page.locator('.pswp').count()).toBe(0);
+    expect(await page.locator('.day-empty').isVisible()).toBe(true);
+  },
+);
+
+test.skipIf(!dated.length)('日历灯箱脚本下载失败后仍可退出并用键盘切换首页', async () => {
+  await page.route(photoModule, (route) => route.abort());
+  await openCalendarDay();
+  await page.locator('#day-photos a').first().click();
+  await page.locator('#day-status:not(:empty)').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#day-dialog').waitFor({ state: 'hidden' });
+  await page.locator('[data-hero-step]').first().press('ArrowRight');
+  expect(await page.locator('[data-current]').textContent()).toBe('02');
+});
+
+test.skipIf(!dated.length)('日历隔离背景焦点，播放器单独处理 Esc，返回时恢复所选日期', async () => {
+  await openCalendarDay();
+  const back = page.locator('[data-open-calendar]');
+  await back.focus();
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Shift+Tab');
+    expect(
+      await page.evaluate(() => !!document.activeElement?.closest('main, header, .skip-link')),
+    ).toBe(false);
+  }
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const toggle = page.locator('.player-toggle');
+  await toggle.click();
+  await toggle.press('Escape');
+  expect(await page.locator('.player-panel').isVisible()).toBe(false);
+  expect(await page.locator('#day-dialog').isVisible()).toBe(true);
+  await back.click();
+  await page.locator(`[data-date="${lastDate}"]:focus`).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-calendar-open]:focus').waitFor();
+  expect(new URL(page.url()).hash).toBe('');
+  expect(await page.locator('main').evaluate((main) => main.hasAttribute('inert'))).toBe(false);
+});
+
+test.skipIf(!dated.length)('日历后退与前进逐层恢复灯箱、当日、月历及首页', async () => {
+  await openCalendarDay();
+  expect(new URL(page.url()).searchParams.get('date')).toBe(lastDate);
+  const links = page.locator('#day-photos a');
+  const chosen = links.last();
+  const src = await chosen.getAttribute('href');
+  await chosen.click();
+  await checkLightbox(src);
+  const originalDialog = await page.locator('#day-dialog').elementHandle();
+  await page.goBack();
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  expect(await originalDialog?.evaluate((dialog) => dialog.isConnected)).toBe(true);
+  expect(await page.locator('#day-dialog').isVisible()).toBe(true);
+  await page.goBack();
+  await page.locator('#calendar-dialog[open]').waitFor();
+  await page.goBack();
+  await page.locator('#calendar-dialog').waitFor({ state: 'hidden' });
+  await page.goForward();
+  await page.locator('#calendar-dialog[open]').waitFor();
+  await page.goForward();
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+  await page.goForward();
+  await checkLightbox(src);
+});
+
+test.skipIf(calendarMonths.length < 2)(
+  '日历快速跳月、跨月切日、直达链接和刷新保持一致',
+  async () => {
+    await home();
+    await page.locator('[data-calendar-open]').click();
+    const picker = page.locator('[data-month-picker]');
+    await page.locator('[data-photo-month-prev]').click();
+    expect(await picker.inputValue()).toBe(calendarMonths.at(-2) ?? '');
+    await page.locator('[data-photo-month-next]').click();
+    expect(await picker.inputValue()).toBe(calendarMonths.at(-1) ?? '');
+    await picker.selectOption(calendarMonths[0]);
+    const first = calendarDates[0];
+    const firstButton = page.locator(`[data-date="${first}"]`);
+    expect(await firstButton.getAttribute('aria-label')).toContain(
+      `${dated.filter((r) => r.date === first).length} 张`,
+    );
+    await firstButton.click();
+    expect(await page.locator('[data-day-prev]').isDisabled()).toBe(true);
+    await page.locator('[data-day-next]').click();
+    expect(new URL(page.url()).searchParams.get('date')).toBe(calendarDates[1]);
+    await page.reload();
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    expect(await page.locator('#day-dialog-meta').textContent()).toContain(calendarDates[1]);
+    await page.locator('[data-day-prev]').click();
+    await page.locator('[data-open-calendar]').click();
+    await firstButton.waitFor();
+    await page.goto(`/us/?date=${lastDate}`);
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    expect(await page.locator('[data-day-next]').isDisabled()).toBe(true);
+    await page.goBack();
+    await page.locator('#calendar-dialog[open]').waitFor();
+    await page.goto('/us/?date=2025-02-29');
+    await page.locator('.hero.is-enhanced').waitFor();
+    expect(await page.locator('dialog[open]').count()).toBe(0);
+  },
+);
+
+const busiest = calendarDates.reduce(
+  (a, b) =>
+    dated.filter((p) => p.date === b).length > dated.filter((p) => p.date === a).length ? b : a,
+  '',
+);
+test.skipIf(dated.filter((row) => row.date === busiest).length < 12)(
+  '日历弹窗预览范围、吸顶工具栏和右栏切回单列',
+  async () => {
+    await openCalendarDay(busiest);
+    const dialog = page.locator('#day-dialog');
+    // 把原先未准备的远处照片精确移到弹窗下沿外 200px，与素材的纵横比无关。
+    const candidate = dialog.locator('img').nth(7);
+    expect(await candidate.getAttribute('src')).toBeNull();
+    await candidate.evaluate((img) => {
+      const d = img.closest('dialog');
+      if (!d) throw new Error('缺少日历滚动容器');
+      d.scrollTop += img.getBoundingClientRect().top - d.getBoundingClientRect().bottom - 200;
+    });
+    await page.waitForFunction(() =>
+      document.querySelectorAll('#day-photos img')[7]?.hasAttribute('src'),
+    );
+    expect(
+      await candidate.evaluate((img) => {
+        const delta =
+          img.getBoundingClientRect().top -
+          (img.closest('dialog')?.getBoundingClientRect().bottom ?? 0);
+        return delta > 190 && delta < 210 && img.parentElement?.style.backgroundImage !== '';
+      }),
+    ).toBe(true);
+    expect(await dialog.locator('img').last().getAttribute('src')).toBeNull();
+    await dialog.locator('[data-view="overview"]').click();
+    await dialog.evaluate((d) => (d.scrollTop = d.scrollHeight / 2));
+    await page.waitForFunction(() => (document.querySelector('#day-dialog')?.scrollTop ?? 0) > 0);
+    const links = dialog.locator('a[data-pswp]');
+    const index = await links.evaluateAll((links) =>
+      links.findIndex((link) => {
+        const rect = link.getBoundingClientRect();
+        return rect.left > innerWidth / 2 && rect.top > 180 && rect.bottom < innerHeight - 110;
+      }),
+    );
+    expect(index).toBeGreaterThanOrEqual(0);
+    const chosen = links.nth(index);
+    await chosen.click();
+    await checkLightbox(await chosen.getAttribute('href'));
+    await page.keyboard.press('Escape');
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    expect(
+      await dialog.locator('[data-open-calendar]').evaluate((b) => b.getBoundingClientRect().top),
+    ).toBeGreaterThan(0);
+    await dialog.locator('[data-view="large"]').click();
+    expect(
+      await chosen.evaluate((link) => {
+        const r = link.getBoundingClientRect();
+        return r.top < innerHeight - 50 && r.bottom > 180;
+      }),
+    ).toBe(true);
+  },
+);
+
+test.skipIf(!dated.length)('日历复制干净的分享地址，剪贴板不可用时仍可手动复制', async () => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          if (document.body.dataset.copied) throw new Error('clipboard unavailable');
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+  await page.goto('/us/?ref=home#calendar');
+  await page.locator('#calendar-dialog[open]').waitFor();
+  await page.locator('.calendar-day--has').last().click();
+  const button = page.locator('[data-copy-day]');
+  const expected = new URL(`/us/?date=${lastDate}`, page.url()).href;
+  await button.click();
+  expect(await page.locator('body').getAttribute('data-copied')).toBe(expected);
+  await button.click();
+  const field = page.locator('#day-share');
+  await field.waitFor();
+  expect(await field.inputValue()).toBe(expected);
+  await page.locator('#day-dialog [data-close-dialog]').click();
+  await page.locator('#day-dialog').waitFor({ state: 'hidden' });
+  expect(new URL(page.url()).search).toBe('?ref=home');
+});
+
+test.skipIf(!dated.length || site.hero.slides.length < 2)(
+  '日历与当日照片打开期间暂停首页自动翻页，关闭后恢复',
+  async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.clock.install();
+    await home();
+    await page.locator('[data-calendar-open]').click();
+    const index = page.locator('[data-current]');
+    const original = await index.textContent();
+    await page.clock.fastForward(site.hero.intervalMs + 100);
+    expect(await index.textContent()).toBe(original);
+    await page.locator('.calendar-day--has').last().click();
+    await page.clock.fastForward(site.hero.intervalMs + 100);
+    expect(await index.textContent()).toBe(original);
+    await page.keyboard.press('Escape');
+    await page.locator('#day-dialog').waitFor({ state: 'hidden' });
+    await page.clock.fastForward(site.hero.intervalMs + 100);
+    expect(await index.textContent()).not.toBe(original);
+  },
+);
+
+test('月历日期区只有一个 Tab 焦点，方向键跨月、跨周，回车打开', async () => {
+  await page.goto('/us/?date=2024-03-01');
+  await page.locator('[data-open-calendar]').click();
+  const current = page.locator('#calendar-days button:focus');
+  await current.waitFor();
+  expect(await page.locator('#calendar-days [tabindex="0"]').count()).toBe(1);
+  await page.keyboard.press('ArrowLeft');
+  expect(await current.getAttribute('data-date')).toBe('2024-02-29');
+  await page.keyboard.press('ArrowDown');
+  expect(await current.getAttribute('data-date')).toBe('2024-03-07');
+  await page.keyboard.press('Home');
+  expect(await current.getAttribute('data-date')).toBe('2024-03-04');
+  await page.keyboard.press('Enter');
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+  expect(new URL(page.url()).searchParams.get('date')).toBe('2024-03-04');
+});
+
+test.skipIf(dated.filter((row) => row.date === busiest).length < 8 || !audioManifest.tracks.length)(
+  '日历灯箱中的播放器单独接收方向键与 Esc',
+  async () => {
+    await openCalendarDay(busiest);
+    await page.locator('#day-photos a').first().click();
+    await waitForViewer();
+    await page.locator('.player-toggle').click();
+    await page.waitForFunction(() => Number.isFinite(document.querySelector('audio')?.duration));
+    const time = () => page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0);
+    const start = await time();
+    await page.locator('[data-progress]').press('ArrowRight');
+    expect(await time()).toBeCloseTo(start + 5, 1);
+    expect(await page.evaluate(() => (window as ViewerWindow).pswp?.currIndex)).toBe(0);
+    await page.keyboard.press('Escape');
+    expect(await page.locator('.player-panel').isVisible()).toBe(false);
+    expect(await page.locator('.pswp--open').isVisible()).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    expect(await page.locator('#day-dialog').isVisible()).toBe(true);
+  },
+);
+
+test.skipIf(dated.filter((row) => row.date === busiest).length < 12 || calendarDates.length < 2)(
+  '日历连续看图后跟随最后一张，切日与前进恢复照片位置',
+  async () => {
+    await openCalendarDay(busiest);
+    const links = page.locator('#day-photos a');
+    await links.nth(1).press('Enter');
+    await waitForViewer();
+    for (let i = 2; i <= 7; i++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction((i) => (window as ViewerWindow).pswp?.currIndex === i, i);
+    }
+    const visible = (i: number) =>
+      links.nth(i).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.top < (el.closest('dialog')?.getBoundingClientRect().bottom ?? 0) &&
+          r.bottom > (document.querySelector('.day-toolbar')?.getBoundingClientRect().bottom ?? 0)
+        );
+      });
+    await page.keyboard.press('Escape');
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    await page.locator('#day-photos a:focus').waitFor();
+    expect(await links.nth(7).evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await visible(7)).toBe(true);
+    const target = Math.floor((await links.count()) / 2);
+    await links.nth(target).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const direction = busiest === lastDate ? 'prev' : 'next';
+    await page.locator(`[data-day-${direction}]`).click();
+    await page.locator(direction === 'prev' ? '[data-day-next]' : '[data-day-prev]').click();
+    await page.locator('#day-dialog[aria-busy=false]').waitFor();
+    expect(await visible(target)).toBe(true);
+    await page.goBack();
+    await page.locator('#calendar-dialog[open]').waitFor();
+    await page.goForward();
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    expect(await visible(target)).toBe(true);
+  },
+);
+
+test.skipIf(!dated.length)('月历有图日期展示缩略图，当日进度和相册链接跟随所选照片', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  const preview = page.locator('.calendar-day--has img').first();
+  await preview.evaluate((img: HTMLImageElement) => img.decode());
+  expect(await preview.getAttribute('src')).toContain('-thumb.webp');
+  expect(await page.locator('.calendar-day:not(.calendar-day--has) img').count()).toBe(0);
+  await page.locator('[data-month-picker]').selectOption(busiest.slice(0, 7));
+  await page.locator(`[data-date="${busiest}"]`).click();
+  const links = page.locator('#day-photos a');
+  const count = dated.filter((row) => row.date === busiest).length;
+  const n = Math.floor(count / 2);
+  await links.nth(n).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.waitForFunction(
+    (expected) => document.querySelector('[data-day-progress]')?.textContent === expected,
+    `${n + 1} / ${count}`,
+  );
+  const src = await links.nth(n).getAttribute('href');
+  await page.locator('[data-day-album]').click();
+  await page.locator('#album-gallery').waitFor();
+  expect(await page.locator('.detail__hero-slide.is-active').getAttribute('data-large')).toBe(src);
+  await page.goBack();
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+  await page.waitForFunction(
+    (expected) => document.querySelector('[data-day-progress]')?.textContent === expected,
+    `${n + 1} / ${count}`,
+  );
+});
+
+test.skipIf(!dated.length)('日历单张分享支持直达、刷新、手动复制，失效时留在当日', async () => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          if (document.body.dataset.copied) throw Error('denied');
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+  await openCalendarDay(busiest);
+  const link = page.locator('#day-photos a').last();
+  const src = await link.getAttribute('href');
+  const id = await link.getAttribute('data-photo-id');
+  await link.click();
+  await checkLightbox(src);
+  const copy = page.getByRole('button', { name: '复制单张照片链接' });
+  await copy.click();
+  const url = new URL(`/us/?date=${busiest}&photo=${id}`, page.url()).href;
+  expect(await page.locator('body').getAttribute('data-copied')).toBe(url);
+  await copy.click();
+  const field = page.getByLabel('单张照片链接', { exact: true });
+  expect(await field.inputValue()).toBe(url);
+  await field.press('ArrowLeft');
+  expect(page.url()).toBe(url);
+  await page.keyboard.press('Escape');
+  expect(await field.isVisible()).toBe(false);
+  expect(await page.locator('.pswp--open').isVisible()).toBe(true);
+  await page.goto('/us/');
+  await page.goto(url);
+  await checkLightbox(src);
+  await page.reload();
+  await checkLightbox(src);
+  await page.goBack();
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  expect(new URL(page.url()).searchParams.has('photo')).toBe(false);
+  expect(await page.locator('#day-dialog').isVisible()).toBe(true);
+  await page.goBack();
+  await page.locator('#calendar-dialog[open]').waitFor();
+  await page.goto(`/us/?date=${busiest}&photo=removed`);
+  await page.waitForURL(
+    (url) => url.searchParams.get('date') === busiest && !url.searchParams.has('photo'),
+  );
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+  expect(await page.locator('.pswp').count()).toBe(0);
+});
+
+const noDates = albums.flatMap((album) =>
+  album.photos.flatMap((photo) => {
+    const media = photoMedia(album.slug, photo.file);
+    return media && !media.date ? [`/us/${media.large}`] : [];
+  }),
+);
+test.skipIf(!dated.length)('日历时间线按年月倒序，返回保持位置，最近拍摄日直达', async () => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/us/#calendar');
+  const calendar = page.locator('#calendar-dialog[open]');
+  await calendar.locator('[data-calendar-view=timeline]').click();
+  const buttons = calendar.locator('.calendar-timeline button');
+  expect(await buttons.evaluateAll((els) => els.map((el) => el.getAttribute('data-date')))).toEqual(
+    [...calendarDates].reverse(),
+  );
+  expect(await calendar.locator('.calendar-timeline h3').count()).toBe(calendarMonths.length);
+  const first = buttons.last();
+  await first.scrollIntoViewIfNeeded();
+  const y = await calendar.evaluate((el) => el.scrollTop);
+  await first.click();
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+  await page.goBack();
+  await calendar.waitFor();
+  expect(await first.evaluate((el) => el === document.activeElement)).toBe(true);
+  expect(await calendar.evaluate((el) => el.scrollTop)).toBeCloseTo(y, 0);
+  await calendar.locator('[data-latest-day]').click();
+  await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+  expect(new URL(page.url()).searchParams.get('date')).toBe(lastDate);
+  await page.locator('[data-open-calendar]').click();
+  await buttons.first().waitFor();
+  await calendar.locator('[data-calendar-view=month]').click();
+  await calendar.locator('.calendar-day--has').first().waitFor();
+  expect(await calendar.locator('[data-month-picker]').inputValue()).toBe(lastDate.slice(0, 7));
+});
+
+test.skipIf(!noDates.length)(
+  '日历未标记日期组只收录缺少拍摄日的照片，支持直达、看图和返回',
+  async () => {
+    await page.goto('/us/#calendar');
+    const button = page.locator('[data-undated]');
+    await button.click();
+    const links = page.locator('#day-photos a');
+    await links.first().waitFor();
+    expect(await links.evaluateAll((els) => els.map((el) => el.getAttribute('href')))).toEqual(
+      noDates,
+    );
+    expect(await page.locator('#day-dialog-meta time').getAttribute('datetime')).toBeNull();
+    expect(await page.locator('[data-day-next]').isDisabled()).toBe(true);
+    expect(await page.locator('[data-day-prev]').isDisabled()).toBe(true);
+    await links.first().click();
+    await checkLightbox(noDates[0]);
+    const url = page.url();
+    expect(new URL(url).searchParams.get('date')).toBe('undated');
+    await page.goto('/us/');
+    await page.goto(url);
+    await checkLightbox(noDates[0]);
+    await page.goBack();
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    await page.locator('[data-open-calendar]').click();
+    await button.waitFor();
+    expect(await button.evaluate((el) => el === document.activeElement)).toBe(true);
+  },
+);
+
+test.skipIf(calendarDates.length < 2)(
+  '日历轻扫切月与切日，纵向、多指、工具栏和日期边界不切换',
+  async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/us/#calendar');
+    const picker = page.locator('[data-month-picker]');
+    await picker.waitFor();
+    const slide = async (selector: string, x: number, y = 4, multi = false) => {
+      await page.locator(selector).evaluate(
+        (el, { x, y, multi }) => {
+          const from = { clientX: 180, clientY: 200 };
+          const to = { clientX: 180 + x, clientY: 200 + y };
+          for (const name of ['touchstart', 'touchmove', 'touchend']) {
+            const ev = new Event(name, { bubbles: true, cancelable: true });
+            Object.assign(ev, {
+              touches:
+                name === 'touchend'
+                  ? []
+                  : name === 'touchstart'
+                    ? [from]
+                    : multi
+                      ? [to, from]
+                      : [to],
+              changedTouches: [to],
+            });
+            el.dispatchEvent(ev);
+          }
+        },
+        { x, y, multi },
+      );
+    };
+    const latest = lastDate.slice(0, 7);
+    await slide('#calendar-days', -100);
+    expect(await picker.inputValue()).toBe('');
+    await slide('#calendar-days', 100);
+    expect(await picker.inputValue()).toBe(latest);
+    await page.locator('[data-latest-day]').click();
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    for (const action of [
+      () => slide('#day-photos', -100),
+      () => slide('#day-photos', 80, 120),
+      () => slide('#day-photos', 100, 0, true),
+      () => slide('.day-toolbar', 100),
+      () => slide('#day-photos', 20),
+    ]) {
+      await action();
+      expect(new URL(page.url()).searchParams.get('date')).toBe(lastDate);
+    }
+    await slide('#day-photos', 100);
+    expect(new URL(page.url()).searchParams.get('date')).toBe(calendarDates.at(-2) ?? null);
+    await slide('#day-photos', -100);
+    expect(new URL(page.url()).searchParams.get('date')).toBe(lastDate);
+  },
+);
+
+const calendarIndex = /\/calendar\/index-[a-f0-9]+\.json$/;
+const calendarGroup = /\/calendar\/(?:undated|\d{4}-\d{2}-\d{2})-[a-f0-9]+\.json$/;
+test.skipIf(!dated.length)('日历目录仅按需请求，索引与当日加载失败均能重试', async () => {
+  const requests: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/calendar/')) requests.push(req.url());
+  });
+  await page.route(calendarIndex, (route) => route.abort(), { times: 1 });
+  await page.route(calendarGroup, (route) => route.abort(), { times: 1 });
+  await home();
+  expect(requests).toHaveLength(0);
+  await page.locator('[data-calendar-open]').click();
+  await page.locator('#calendar-dialog [data-retry]').click();
+  await page.locator('.calendar-day--has').first().waitFor();
+  expect(requests.filter((req) => calendarIndex.test(req))).toHaveLength(2);
+  expect(requests.filter((req) => calendarGroup.test(req))).toHaveLength(0);
+  await page.locator('[data-latest-day]').click();
+  const retry = page.locator('#day-dialog [data-retry]');
+  await retry.waitFor();
+  expect(await page.locator('#day-photos a').count()).toBe(0);
+  await retry.click();
+  await page.locator('#day-photos a').first().waitFor();
+  expect(requests.filter((req) => calendarGroup.test(req))).toHaveLength(2);
+  await page.locator('[data-open-calendar]').click();
+  await page.locator('#calendar-dialog[open]').waitFor();
+  expect(await page.locator('#day-photos > *').count()).toBe(0);
+  expect(requests).toHaveLength(4);
+});
+
+test.skipIf(calendarDates.length < 2)('日历切日取消慢请求，过期响应不能覆盖当前照片', async () => {
+  const gate = Promise.withResolvers<void>();
+  await page.route(
+    calendarGroup,
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await home();
+  await page.locator('[data-calendar-open]').click();
+  const pending = page.waitForRequest(calendarGroup);
+  await page.locator('[data-latest-day]').click();
+  const original = await pending;
+  const failed = page.waitForEvent('requestfailed', (request) => request === original);
+  await page.locator('[data-day-prev]').click();
+  await page.locator('#day-photos a').first().waitFor();
+  gate.resolve();
+  await failed;
+  const expected = dated.filter((row) => row.date === calendarDates.at(-2)).map((row) => row.src);
+  expect(
+    await page
+      .locator('#day-photos a')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('href'))),
+  ).toEqual(expected);
+  expect(await page.locator('#day-dialog [data-retry]').isVisible()).toBe(false);
+});
+
+test.skipIf(dated.filter((row) => row.date === busiest).length < 40)(
+  '日历长列表按帧补图，首帧保留全部入口，关闭后停止追加',
+  async () => {
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        const grid = document.getElementById('day-photos');
+        if (!grid) return;
+        new MutationObserver(() => {
+          if (grid.dataset.first || grid.childElementCount === 0) return;
+          grid.dataset.first = JSON.stringify([
+            grid.querySelectorAll('a').length,
+            grid.querySelectorAll('img').length,
+          ]);
+        }).observe(grid, { childList: true });
+      });
+    });
+    await openCalendarDay(busiest);
+    const grid = page.locator('#day-photos');
+    const total = dated.filter((row) => row.date === busiest).length;
+    const [links, images] = JSON.parse((await grid.getAttribute('data-first')) ?? '[]');
+    expect(links).toBe(total);
+    expect(images).toBeGreaterThan(0);
+    expect(images).toBeLessThan(total);
+    await page.waitForFunction(
+      (n) => document.querySelectorAll('#day-photos img').length === n,
+      total,
+    );
+    expect(await grid.locator('img').last().getAttribute('src')).toBeNull();
+    await page.locator('[data-open-calendar]').click();
+    await page.locator('#calendar-dialog[open]').waitFor();
+    await page.locator(`[data-date="${busiest}"]`).click();
+    await grid.locator('a').first().waitFor();
+    await page.locator('#day-dialog [data-close-dialog]').click();
+    await page.locator('#day-dialog').waitFor({ state: 'hidden' });
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    expect(await grid.locator('*').count()).toBe(0);
+  },
+);
+
+test.skipIf(dated.filter((row) => row.date === busiest).length < 30)(
+  '日历转屏仍定位同一张，滚到底部进度指向最后一张',
+  async () => {
+    await openCalendarDay(busiest);
+    const count = dated.filter((row) => row.date === busiest).length;
+    const index = Math.floor(count * 0.65);
+    const chosen = page.locator('#day-photos a').nth(index);
+    const progress = async (n: number) =>
+      page.waitForFunction(
+        (s) => document.querySelector('[data-day-progress]')?.textContent === s,
+        `${n} / ${count}`,
+      );
+    await chosen.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await progress(index + 1);
+    for (const [width, height] of [
+      [915, 412],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(() => {
+        const el = document.querySelector<HTMLElement>('#day-photos');
+        return el && getComputedStyle(el).columnCount === (innerWidth > 900 ? '2' : '1');
+      });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      await progress(index + 1);
+      expect(
+        await chosen.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.top < (el.closest('dialog')?.getBoundingClientRect().bottom ?? 0) &&
+            r.bottom > (document.querySelector('.day-toolbar')?.getBoundingClientRect().bottom ?? 0)
+          );
+        }),
+      ).toBe(true);
+    }
+    await page.locator('#day-dialog').evaluate((d) => (d.scrollTop = d.scrollHeight));
+    await progress(count);
+  },
+);
+
+test.skipIf(!dated.length)('日历灯箱开场时快速后退再前进，旧关闭动效不会撤销前进', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openCalendarDay(busiest);
+  const first = page.locator('#day-photos a').first();
+  const src = await first.getAttribute('href');
+  await first.click();
+  await page.waitForFunction(() => (window as ViewerWindow).pswp?.opener.isOpening);
+  const original = await page.locator('.pswp').elementHandle();
+  await page.goBack();
+  await page.goForward();
+  await page.waitForFunction((node) => !node?.isConnected, original);
+  await waitForViewer();
+  await checkLightbox(src);
+  expect(new URL(page.url()).searchParams.get('photo')).toBe(
+    await first.getAttribute('data-photo-id'),
+  );
+  await page.keyboard.press('Escape');
+  await page.locator('.pswp').waitFor({ state: 'detached' });
+  expect(await page.locator('#day-dialog').isVisible()).toBe(true);
 });

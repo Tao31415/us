@@ -139,3 +139,30 @@ test('相册增删同步保留标题、图注和顺序，清理废弃图片，�
     expect(await Bun.file(list).text()).toBe(saved);
     expect(await Bun.file(manifest).text()).toBe(metadata);
   }));
+
+test('EXIF 逐项跳过空白和不存在的日期，保留有效备选与闰日', () =>
+  withWorkspace(async (dir) => {
+    await setup(dir);
+    for (const [name, original] of Object.entries({
+      blank: '    :  :  ',
+      invalid: '2025:02:29',
+      leap: '2024:02:29',
+      none: '0000:00:00',
+    })) {
+      await sharp({ create: { width: 96, height: 64, channels: 3, background: '#5588cc' } })
+        .withExifMerge({
+          IFD2: {
+            DateTimeOriginal: `${original} 12:00:00`,
+            DateTimeDigitized: name === 'none' ? '2024:13:01 12:00:00' : '2024:05:20 12:00:00',
+          },
+        })
+        .jpeg()
+        .toFile(join(dir, 'input/photos/demo', `${name}.jpg`));
+    }
+    expect(media(dir).code).toBe(0);
+    const photos = (await Bun.file(join(dir, 'src/data/media-manifest.json')).json()).photos.demo;
+    expect(photos['invalid.jpg'].date).toBe('2024-05-20');
+    expect(photos['blank.jpg'].date).toBe('2024-05-20');
+    expect(photos['leap.jpg'].date).toBe('2024-02-29');
+    expect(photos['none.jpg'].date).toBeUndefined();
+  }));

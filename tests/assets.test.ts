@@ -124,3 +124,46 @@ if (process.env.TEST_DIST === '1') {
     }
   });
 }
+
+if (process.env.TEST_DIST === '1') {
+  test('日历静态目录、当日照片和相册跳转逐项对应，首页不含内联照片清单', async () => {
+    const home = await Bun.file(join(root, 'index.html')).text();
+    expect(home.includes('id="calendar-data"')).toBe(false);
+    const index = home.match(/data-calendar-index="([^"]+)"/)?.[1] ?? '';
+    expect(index).toMatch(/^\/us\/calendar\/index-[a-f0-9]+\.json$/);
+    const rows = await Bun.file(join(root, index.slice(4))).json();
+    const expected = new Map<string, string[]>();
+    const ids = new Set<string>();
+    for (const album of albums)
+      for (const photo of album.photos) {
+        const media = photoMedia(album.slug, photo.file);
+        if (!media) throw Error('Missing media');
+        const day = media.date ?? 'undated';
+        const arr = expected.get(day) ?? [];
+        arr.push(`/us/${media.large}`);
+        expected.set(day, arr);
+      }
+    expect(rows.map((row: { date: string }) => row.date)).toEqual([...expected.keys()].sort());
+    for (const row of rows) {
+      expect(row.url.startsWith(`/us/calendar/${row.date}-`)).toBe(true);
+      const items = await Bun.file(join(root, row.url.slice(4))).json();
+      expect(items.length).toBe(row.count);
+      expect(items[0].thumb).toBe(row.thumb);
+      expect(items.map((item: { large: string }) => item.large)).toEqual(expected.get(row.date));
+      for (const item of items) {
+        expect(ids.has(item.id)).toBe(false);
+        ids.add(item.id);
+        const url = new URL(item.href, 'https://example.test');
+        const album = albums.find(
+          (a) => `/us/albums/${encodeURIComponent(a.slug)}/` === url.pathname,
+        );
+        const file = url.searchParams.get('photo');
+        if (!album || !file) throw Error('无相册链接');
+        const media = photoMedia(album.slug, file);
+        expect(item.large === `/us/${media?.large}` && item.thumb === `/us/${media?.thumb}`).toBe(
+          true,
+        );
+      }
+    }
+  });
+}

@@ -1,0 +1,89 @@
+import { trackDayPosition } from './day-position.js';
+import { photoPreviewObserver } from './photo-preview.js';
+
+// PhotoSwipe 在打开时枚举整组链接。先给所有照片预留正确比例和可访问的入口，
+// 再逐帧补齐图片与图注。这样双列平衡和直达末张的位置都不随批次变化。
+function createEntry(photo, index, total) {
+  const figure = document.createElement('figure');
+  figure.className = 'day-photo';
+  const link = document.createElement('a');
+  link.href = photo.large;
+  link.setAttribute(
+    'aria-label',
+    [photo.album, photo.alt || photo.caption, `第 ${index + 1} 张，共 ${total} 张`]
+      .filter(Boolean)
+      .join('，'),
+  );
+  link.dataset.photoId = photo.id;
+  link.dataset.pswp = '';
+  link.dataset.pswpWidth = photo.width;
+  link.dataset.pswpHeight = photo.height;
+  link.dataset.caption = photo.caption;
+  link.style.aspectRatio = `${photo.thumbWidth} / ${photo.thumbHeight}`;
+  figure.append(link);
+  return figure;
+}
+
+function renderImage(figure, photo) {
+  const link = figure.firstElementChild;
+  const img = new Image(photo.thumbWidth, photo.thumbHeight);
+  img.dataset.src = photo.thumb;
+  img.dataset.srcset = `${photo.thumb} ${photo.thumbWidth}w, ${photo.large} ${photo.width}w`;
+  img.sizes = 'auto, (max-width: 900px) 100vw, 50vw';
+  img.style.aspectRatio = link.style.aspectRatio;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.alt = photo.alt;
+  img.dataset.preview = photo.placeholder;
+  link.append(img);
+  if (photo.caption) {
+    const caption = document.createElement('figcaption');
+    caption.textContent = photo.caption;
+    figure.append(caption);
+  }
+  return img;
+}
+
+export function mountDayGrid(dialog, grid, date, items, updateProgress, photoId) {
+  const figures = items.map((photo, i) => createEntry(photo, i, items.length));
+  grid.replaceChildren(...figures);
+  const position = trackDayPosition(dialog, grid, date, updateProgress);
+  const previews = photoPreviewObserver(dialog);
+  const batchSize = 16;
+  let frame;
+  let offset = 0;
+  function hydrate(i) {
+    if (i < 0 || figures[i].firstElementChild.childElementCount) return;
+    previews.observe(renderImage(figures[i], items[i]));
+  }
+  function batch() {
+    const end = Math.min(offset + batchSize, figures.length);
+    while (offset < end) hydrate(offset++);
+    if (offset < figures.length) frame = requestAnimationFrame(batch);
+  }
+  hydrate(items.findIndex((photo) => photo.id === photoId));
+  const current = position.current();
+  // 先补齐恢复位置的邻图和双列首屏，避免远端列等整张清单渲染。
+  for (let i = Math.max(0, current - 2); i < Math.min(current + 4, items.length); i++) hydrate(i);
+  if (getComputedStyle(grid).columnCount === '2') {
+    const rect = grid.getBoundingClientRect();
+    const y = dialog.querySelector('.day-toolbar').getBoundingClientRect().bottom + 25;
+    for (const x of [0.25, 0.75]) {
+      const first = document.elementFromPoint(rect.left + rect.width * x, y)?.closest('figure');
+      const start = figures.indexOf(first);
+      if (start >= 0) for (let i = start; i < Math.min(start + 5, items.length); i++) hydrate(i);
+    }
+  }
+  batch();
+  return {
+    viewing: position.viewing,
+    returnToPhoto: position.returnToPhoto,
+    destroy() {
+      cancelAnimationFrame(frame);
+      previews.disconnect();
+      position.destroy();
+      grid.dispatchEvent(new Event('gallery:clear'));
+      grid.replaceChildren();
+    },
+  };
+}

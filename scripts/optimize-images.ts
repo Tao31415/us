@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import sharp, { type Sharp } from 'sharp';
+import { isCalendarDate } from '../src/lib/calendar.ts';
 import { runPool, WORKERS } from './pool.ts';
 import { formatSize, progressDone, progressItem, progressStart, StepTimer } from './progress.ts';
 
@@ -167,10 +168,17 @@ function exifDate(exif?: Buffer): string | undefined {
   const ifd0 = readIfd(u32(4));
   const exifPointer = ifd0.get(0x8769);
   const exifIfd = exifPointer ? readIfd(u32(exifPointer.valueOffset)) : new Map();
-  const raw =
-    readString(exifIfd, 0x9003) ?? readString(exifIfd, 0x9004) ?? readString(ifd0, 0x0132);
-  const match = raw?.match(/^(\d{4}):(\d{2}):(\d{2})/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : undefined;
+  for (const raw of [
+    readString(exifIfd, 0x9003),
+    readString(exifIfd, 0x9004),
+    readString(ifd0, 0x0132),
+  ]) {
+    const match = raw?.match(/^(\d{4}):(\d{2}):(\d{2})(?:\s|$)/);
+    if (!match) continue;
+    const date = `${match[1]}-${match[2]}-${match[3]}`;
+    if (isCalendarDate(date)) return date;
+  }
+  return undefined;
 }
 
 interface AlbumPhotoConfig {
