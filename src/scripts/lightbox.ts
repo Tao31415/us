@@ -5,6 +5,7 @@ import { albumHistory } from './album-history.ts';
 import { focusAlbumPhoto } from './gallery-mode.ts';
 import { registerLightboxControls } from './lightbox-controls.ts';
 import { registerPhotoRetry, showOpening } from './lightbox-feedback.ts';
+import { registerPhotoPreload } from './photo-preload.ts';
 import { revealPhoto } from './photo-preview.ts';
 
 const galleries = ['#album-gallery', '#day-photos'] as const;
@@ -162,7 +163,9 @@ function createLightbox(gallerySelector: GallerySelector, gallery: HTMLElement) 
 
   lightbox.on('beforeOpen', () => {
     clearOpening();
-    if (lightbox.pswp) registerPhotoRetry(lightbox.pswp);
+    if (!lightbox.pswp) return;
+    registerPhotoRetry(lightbox.pswp);
+    registerPhotoPreload(lightbox.pswp);
   });
   lightbox.addFilter('clickedIndex', (index) => {
     if (index >= 0) heroOrigin = null;

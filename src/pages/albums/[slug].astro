@@ -50,29 +50,29 @@ const srcsetOf = (photo: (typeof photos)[number]) => photoSrcset(base, photo);
         aria-label={`${album.title} 照片轮播`}
       >
         <div class="detail__hero-media" aria-live="off">
-          {photos.map((photo, i) => (
+          {photos[initialIndex] && (
             <div
               class:list={[
                 'detail__hero-slide',
                 {
-                  'is-active': i === initialIndex,
-                  'detail__hero-slide--portrait': (photo.aspect ?? 1) < 0.9,
+                  'is-active': true,
+                  'detail__hero-slide--portrait': (photos[initialIndex].aspect ?? 1) < 0.9,
                 },
               ]}
-              data-photo={photo.file}
-              data-aspect={photo.aspect ?? 1}
-              data-thumb={photo.thumb ? `${base}${photo.thumb}` : undefined}
-              data-large={`${base}${photo.large}`}
-              style={photo.placeholder ? `--preview:url(${base}${photo.placeholder})` : undefined}
-              data-caption={photo.caption ?? ''}
-              aria-hidden={i === initialIndex ? 'false' : 'true'}
+              data-photo={photos[initialIndex].file}
+              data-aspect={photos[initialIndex].aspect ?? 1}
+              data-thumb={photos[initialIndex].thumb ? `${base}${photos[initialIndex].thumb}` : undefined}
+              data-large={`${base}${photos[initialIndex].large}`}
+              style={photos[initialIndex].placeholder ? `--preview:url(${base}${photos[initialIndex].placeholder})` : undefined}
+              data-caption={photos[initialIndex].caption ?? ''}
+              aria-hidden="false"
             >
-              {(photo.aspect ?? 1) < 0.9 && (
+              {(photos[initialIndex].aspect ?? 1) < 0.9 && (
                 <img
                   class="detail__hero-backdrop"
                   data-large-src
-                  width={photo.width}
-                  height={photo.height}
+                  width={photos[initialIndex].width}
+                  height={photos[initialIndex].height}
                   alt=""
                   aria-hidden="true"
                   decoding="async"
@@ -81,19 +81,19 @@ const srcsetOf = (photo: (typeof photos)[number]) => photoSrcset(base, photo);
               <img
                 class="detail__hero-img"
                 data-large-src
-                width={photo.width}
-                height={photo.height}
-                alt={photo.alt ?? photo.caption ?? ''}
-                aria-hidden={photo.alt ?? photo.caption ? undefined : 'true'}
+                width={photos[initialIndex].width}
+                height={photos[initialIndex].height}
+                alt={photos[initialIndex].alt ?? photos[initialIndex].caption ?? ''}
+                aria-hidden={photos[initialIndex].alt ?? photos[initialIndex].caption ? undefined : 'true'}
                 decoding="async"
               />
-              {i === initialIndex && photo.large && (
+              {photos[initialIndex].large && (
                 <noscript>
-                  <img class="detail__hero-img" src={`${base}${photo.large}`} alt={photo.alt ?? photo.caption ?? ''} />
+                  <img class="detail__hero-img" src={`${base}${photos[initialIndex].large}`} alt={photos[initialIndex].alt ?? photos[initialIndex].caption ?? ''} />
                 </noscript>
               )}
             </div>
-          ))}
+          )}
         </div>
         <button class="detail__open" type="button" aria-label={`查看大图，${album.title}`}></button>
         <div class="detail__hero-text">
@@ -115,6 +115,7 @@ const srcsetOf = (photo: (typeof photos)[number]) => photoSrcset(base, photo);
           {photo.large && photo.thumb ? (
             <a
               href={`${base}${photo.large}`}
+              data-astro-prefetch="false"
               aria-label={`${album.title}，第 ${i+1} 张，共 ${photos.length} 张`}
               data-photo={photo.file}
               data-pswp

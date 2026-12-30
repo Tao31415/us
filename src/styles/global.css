@@ -2070,9 +2070,101 @@ body:has(.pswp) .player :focus-visible {
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
-.pswp .pswp__top-bar .pswp__button--info[aria-expanded="true"] {
+.pswp .pswp__top-bar .pswp__button[aria-expanded="true"] {
   background: var(--cream);
   color: var(--ink);
+}
+.pswp:not(.pswp--desktop)
+  :is(.pswp__button--jump, .pswp__zoom-steps, .pswp__button--fullscreen, .pswp__fullscreen-notice),
+.pswp .pswp__top-bar [hidden] {
+  display: none;
+}
+.pswp--desktop .pswp__counter:has(+ .pswp__button--jump) {
+  margin-right: 0;
+}
+.pswp .pswp__top-bar .pswp__button--jump {
+  margin-right: auto;
+}
+.pswp .pswp__top-bar .pswp__button--fullscreen {
+  width: auto;
+  padding: 0 14px;
+  border-radius: 24px;
+  white-space: nowrap;
+}
+.pswp__zoom-steps {
+  display: flex;
+  border-radius: 24px;
+  background: var(--viewer-glass);
+  box-shadow: inset 0 0 0 1px var(--modal-line);
+}
+.pswp__fullscreen-notice {
+  padding: 8px 12px;
+  border-radius: 20px;
+  background: var(--viewer-glass);
+  color: var(--cream);
+  font: 14px var(--font-sans);
+  white-space: nowrap;
+}
+.pswp__zoom-steps button,
+.pswp__jump button {
+  min-width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--cream);
+  pointer-events: auto;
+  cursor: pointer;
+  font: 20px var(--font-sans);
+}
+.pswp__zoom-steps button:nth-child(2) {
+  min-width: 58px;
+  padding: 0 6px;
+  font: 14px var(--mono);
+}
+.pswp__zoom-steps button[aria-disabled="true"] {
+  cursor: default;
+}
+.pswp__zoom-steps button:not(:nth-child(2))[aria-disabled="true"] {
+  opacity: 0.5;
+}
+.pswp__zoom-steps button[aria-disabled="false"]:hover,
+.pswp__jump button:hover {
+  background: var(--cream);
+  color: var(--ink);
+}
+.pswp__jump {
+  position: absolute;
+  z-index: 12;
+  top: calc(64px + var(--viewer-safe-top));
+  left: calc(56px + var(--viewer-safe-left) + var(--viewer-gap));
+  border: 1px solid var(--modal-line);
+  border-radius: 16px;
+  padding: 12px 16px;
+  color: var(--cream);
+  background: var(--modal-bg);
+  font: 14px var(--font-sans);
+}
+.pswp__jump input {
+  width: 5em;
+  height: 44px;
+  margin: 0 4px;
+  border: 1px solid var(--modal-line);
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--cream);
+  font: 16px var(--mono);
+  text-align: center;
+}
+.pswp__jump button {
+  margin-left: 12px;
+  padding: 0 16px;
+  background: var(--line-soft);
+  font-size: 14px;
+}
+.pswp__jump [role="alert"]:not(:empty) {
+  display: block;
+  margin-top: 10px;
 }
 .pswp__info {
   position: absolute;

@@ -1,6 +1,7 @@
 import type PhotoSwipe from 'photoswipe';
 import type { Point } from 'photoswipe';
 import { registerPhotoShare } from './calendar-share.ts';
+import { registerDesktopTools } from './lightbox-desktop.ts';
 import { registerPhotoInfo } from './lightbox-info.ts';
 
 // 触屏的单击、双击和拖动由 PhotoSwipe 区分。鼠标只派发单击，沿用同样的时间和距离。
@@ -131,8 +132,18 @@ function bindZoomLabel(viewer: PhotoSwipe, root: HTMLElement) {
 export function registerLightboxControls(viewer: PhotoSwipe, day: boolean) {
   const { element: root, ui } = viewer;
   if (!root || !ui) return;
-  const dismissShare = registerPhotoShare(viewer, () => dismissInfo?.());
-  const dismissInfo = registerPhotoInfo(viewer, day, requestExit, () => dismissShare?.());
+  const desktop = registerDesktopTools(viewer, root, () => {
+    dismissInfo?.();
+    dismissShare?.();
+  });
+  const dismissShare = registerPhotoShare(viewer, () => {
+    desktop.dismissJump?.();
+    dismissInfo?.();
+  });
+  const dismissInfo = registerPhotoInfo(viewer, day, requestExit, () => {
+    desktop.dismissJump?.();
+    dismissShare?.();
+  });
   const destination = day ? '当日照片' : '相册';
   let exitRequested = false;
   function requestExit() {
@@ -170,6 +181,7 @@ export function registerLightboxControls(viewer: PhotoSwipe, day: boolean) {
         root.focus({ preventScroll: true });
         dismissShare?.();
         dismissInfo?.();
+        desktop.dismissJump?.();
       }
       for (const control of controls) control.inert = !visible;
       root.classList.toggle('pswp--ui-visible', visible);
@@ -178,12 +190,28 @@ export function registerLightboxControls(viewer: PhotoSwipe, day: boolean) {
       show(!root.classList.contains('pswp--ui-visible')),
     );
 
+    // 独立弹窗和输入法保留自己的按键。WebKit 点击非输入控件后焦点可能在 body。
+    function outside(event: KeyboardEvent) {
+      const target = event.target;
+      return (
+        window.pswp !== viewer ||
+        event.isComposing ||
+        !!document.querySelector('dialog:modal') ||
+        (target instanceof Element &&
+          target !== document.body &&
+          !target.closest('.pswp, [data-player]'))
+      );
+    }
+
     // PhotoSwipe 在开场结束才绑定键盘，也只允许动画结束后关闭。
     viewer.events.add(document, 'keydown', (event) => {
-      if (!(event instanceof KeyboardEvent) || event.defaultPrevented) return;
+      if (!(event instanceof KeyboardEvent) || event.defaultPrevented || outside(event)) return;
       cancelTap();
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (event.key === 'Escape' && dismissInfo?.(true)) {
+      if (
+        event.key === 'Escape' &&
+        (desktop.dismissJump?.(true) || dismissInfo?.(true) || desktop.exitFullscreen?.())
+      ) {
         event.preventDefault();
       } else if (event.key === 'Escape' && !viewer.opener.isOpen) {
         event.preventDefault();
@@ -195,15 +223,27 @@ export function registerLightboxControls(viewer: PhotoSwipe, day: boolean) {
       }
     });
     viewer.on('keydown', (event) => {
-      const { target, key, defaultPrevented } = event.originalEvent;
+      const original = event.originalEvent;
+      const { target, key, defaultPrevented } = original;
       if (
         defaultPrevented ||
+        outside(original) ||
+        original.altKey ||
+        original.ctrlKey ||
+        original.metaKey ||
         (target instanceof Element &&
-          (target.closest('.calendar-share input') ||
+          (target.closest('input, textarea, select, [contenteditable], .pswp__jump') ||
             ((key === 'ArrowUp' || key === 'ArrowDown') && target.closest('.pswp__info')) ||
             (key !== 'Escape' && target.closest('[data-player]'))))
-      )
+      ) {
         event.preventDefault();
+        return;
+      }
+      if (target === document.body && document.querySelector('.player-panel:not([hidden])')) {
+        event.preventDefault();
+        return;
+      }
+      if (!(target instanceof Element && target.closest('.pswp__info'))) desktop.shortcut(original);
     });
     viewer.on('openingAnimationEnd', () => {
       // 只在开场补一次显示标记。之后翻图、缩放和旋转都尊重主动收起。

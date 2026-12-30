@@ -1,3 +1,107 @@
+# PhotoSwipe 第五阶段 10 交接（2026-12-30）
+
+## 1. 当前总目标与验收标准
+
+完成[第五阶段桌面查看工具](docs/photoswipe-improvements.md)，使相册和当日灯箱支持全屏、倍率显示、逐级缩放与按序号跳转，并保持快捷键隔离、音乐连续、历史层级和焦点恢复。**01–10 均已完成本地验收。** 下方记录中的待办和工作区状态属于历史快照。
+
+## 2. 已完成改动清单
+
+- 新增 `src/scripts/lightbox-desktop.ts`。由 `registerDesktopTools` 管理大于 900px 的桌面断点与按键。`registerFullscreen` 保留播放器并只退出本灯箱申请的全屏。`registerZoom` 以适应屏幕为 100%，使用 PhotoSwipe 的缩放中心、动画与上限。`registerJump` 校验序号，按本次完整顺序调用 `goTo`。
+- `src/scripts/lightbox-controls.ts` 的 `registerLightboxControls` 接入桌面操作，协调跳转、信息与分享面板，处理输入、播放器、模态弹窗、组合键、Tab 和 Esc。`src/styles/global.css` 补充桌面工具、输入框、校验提示和全屏拒绝提示。
+- `tests/browser.e2e.ts` 增加 `openDesktopViewer`、`viewerButton`、`zoomRatio` 和 13 项“桌面看图”用例，补充单图和跨断点控件检查。`README.md`、`docs/photoswipe-improvements.md` 更新用法、验收与实测，本文件保留原交接。
+- 本地 `main` 在 `3f00b4c`，领先本地跟踪的 `origin/main` 7 个提交。原有的 08、09 及播放器改动均保留，本次未暂存、提交、推送或部署。
+
+## 3. 已运行验证与真实结果
+
+- 旧构建首批 5 项新增测试均失败，缺少桌面入口。随后修正了连续缩放不能精确还原、窗口缩窄丢失焦点和全屏请求被拒时无反馈的问题。当前无未解决的测试失败。
+- `bun --bun run format`、`bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos`、`git diff --check` 通过。Astro 检查 78 个文件，无错误、警告或提示。
+- `MEDIA_DIR='' bun --bun run test:all` 通过 53 项基础测试、7 页构建、9 项产物检查和 144 项 Chromium 测试。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 144 项 WebKit 测试。各 1,486 个断言，无失败或跳过。13 项新增用例另在每个引擎连续跑 3 次，全部通过。
+- 40 组桌面安全区、动效与全屏布局检查通过。两引擎各 3 次全屏缩窄并重新打开也通过。仍有 Biome 两条原配置提示和 Vite 字体路径运行时解析提示。未覆盖真机 Safari、系统级全屏快捷键、实际读屏软件或线上环境。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 五个阶段均已验收，无待实现事项。接手时先运行 `git status --short --branch -uall && git diff --check`，核对工作区，注意新增的 `src/scripts/lightbox-desktop.ts` 还未跟踪。
+2. 用户需要补充设备验收时，可在真机 Safari 复核全屏退出、键盘和读屏反馈。仅预览时使用 `make dev MEDIA_DIR=''`。
+3. 仅在用户明确要求时处理正常代码提交或发布。08、09、10 和播放器共用部分样式、文档与测试，不要遗漏未跟踪文件或使用照片专用的 `make deploy`。
+
+## 5. 关键约束与已排雷结论
+
+- 继续使用 Bun、Biome、Astro strict 和 `/us/`。本次未操作外部原图、音频、入库媒体及数据清单。不要在源目录完整性未知时运行 `make media`。
+- 全屏使用 `document.documentElement`，确保播放器可见。浏览器可能自行消费 Esc，状态以 `fullscreenchange` 为准。Chromium 全屏中直接调整窗口会报 `To resize minimized/maximized/fullscreen window, restore it to normal state first.`，可用视口模拟检查断点。
+- PhotoSwipe 5.4.4 使用严格相等选择双击方向。缩回到下限附近须使用原始 `zoomLevels.initial`。分享与恢复仍按稳定照片标识，跳转序号只适用于本次实际顺序，不重排网格。
+
+---
+
+# PhotoSwipe 第四阶段 09 交接（2026-12-30）
+
+## 1. 当前总目标与验收标准
+
+完成[第四阶段](docs/photoswipe-improvements.md)的图片分档、长相册节点精简与自适应预加载，在弱网和节省流量时减少未查看大图的请求，保持顺序、占位、重试、焦点和连续翻页。**01–09 已通过本地验收。第五阶段 10 尚未实施。** 下方各次交接中的状态为历史记录。
+
+## 2. 已完成改动清单
+
+- 新增 `src/scripts/photo-preload.ts`。由 `photoPreloadMode` 读取网络提示，`registerPhotoPreload` 管理相邻大图加载和方向。节省流量或 2G 及以下只取当前大图，3G 等当前图成功后沿浏览方向预取一张，其他情况沿用默认范围。
+- `src/scripts/lightbox.ts` 的 `createLightbox` 在每次打开相册和当日灯箱时注册策略。`src/scripts/photo-preview.ts` 的 `loadSlide` 在受限网络下跳过首页和相册轮播的低优先级预取。
+- `src/pages/albums/[slug].astro` 和 `src/scripts/day-grid.ts` 的 `createEntry` 为照片链接设置 `data-astro-prefetch="false"`，避免 Astro 在鼠标按下或恢复焦点时把大图当成页面预取。
+- `tests/browser.e2e.ts` 新增 `simulateConnection`、`observePhotoRequests` 和 9 项回归。`tests/assets.test.ts` 逐张核对构建后的预取属性。`README.md`、`docs/photoswipe-improvements.md` 和本文件记录策略、测量方法与验收结果。
+- 工作区还保留原有的 08 及音乐播放器改动。当前本地 `main` 在 `3f00b4c`，相对本地跟踪的 `origin/main` 领先 7 个提交。本轮未暂存、提交、推送或部署。
+
+## 3. 已运行验证与真实结果
+
+- 旧构建复现了点击时重复请求和受限网络下仍预取三张相邻图。只设 `[0, 0]` 仍请求当前图和左右各一张大图。网络切换后多取一张、跨多张误判方向也已修复。
+- `bun --bun run format`、`bun --bun run format:check`、`bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`make check-videos`、`git diff --check` 通过。Astro 检查 77 个文件，无错误、警告或提示。
+- `MEDIA_DIR='' bun --bun run test:all` 通过 53 项基础测试、7 页构建、9 项产物检查和 131 项 Chromium 测试。`PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 131 项 WebKit 测试。9 项新增用例另在两套引擎各重复三次，全过。
+- 完成 40 组视口、动效与 DPR 检查和 54 次灯箱对照。固定样本只看一张即退出时，默认、3G、节省流量三档分别请求 4、2、1 张大图，未查看大图分别为 440.3、168.8、0 KiB。节省流量时首次查看新图需等待下载。完整条件和中位数见方案。
+- 无未解决的测试失败。保留 Biome 两条配置提示和 Vite 字体路径运行时解析提示。未测试真机 Safari、真实移动网络或线上缓存。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 第四阶段已完成。接续时先执行 `git status --short --branch -uall && git diff --check`，核对未跟踪的预加载脚本和此前播放器文件。08、09 与播放器共用部分文档和浏览器测试文件。
+2. 若明确进入第五阶段，先读方案 10、`src/scripts/lightbox-controls.ts`、`src/scripts/lightbox.ts` 和 `tests/browser.e2e.ts`，评估全屏支持、缩放、按序号跳转和快捷键冲突。先补能复现目标行为的用例。
+3. 仅在用户明确要求时处理正常代码提交或发布。不要用 `make deploy`。
+
+## 5. 关键约束与已排雷结论
+
+- 继续使用 Bun、Biome、Astro strict 和 `/us/`。本轮只读已入库媒体，未运行 `make media`。提交 `3f00b4c` 中 6 本相册的 321 张照片均已有中间图。07 交接中的旧清单数量只适用于当时的快照，外部原图是否完整仍需在再次同步前单独确认。
+- PhotoSwipe 5.4.4 的相邻节点和额外预取走不同路径。保留两侧占位图，避免空图解码，预取直接使用灯箱缓存。网络变化只影响后续请求。不要移除完整网格链接或改变 400px 的观察范围。
+
+---
+
+# PhotoSwipe 第四阶段 08 交接（2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+完成第四阶段 08 的大相册节点精简，详情页 hero 只维护当前、前一张和后一张节点，保留完整灯箱入口、随机顺序、封面转场、缩放起点、关闭定位和跨页释放。**08 的代码、构建、Chromium 与 WebKit 回归已通过。09 自适应预加载尚未实施。**
+
+## 2. 已完成改动清单
+
+- `src/pages/albums/[slug].astro` 的 hero 模板只输出服务端初始封面，避免为整本相册生成 245 个 slide 和 420 个图片节点。网格链接仍完整保留。
+- `src/scripts/shuffle-album.ts` 在正式页面从完整网格链接计算随机顺序和封面，写入 `data-hero-cover`。旧测试夹具或缺少 PhotoSwipe 尺寸的旧清单保留原排序路径。
+- `src/scripts/album-hero.ts` 新增有限 hero 节点池，从网格入口读取照片地址、构图、占位图和图注，按当前索引维护最多三个 slide，自动前进时只低优先级预取下一张，`teardownAlbumHero` 清理定时器和监听器。
+- `tests/browser.e2e.ts` 新增“大相册只保留三张轮播节点”用例，并更新有限节点与完整灯箱顺序断言。
+- `README.md`、`docs/photoswipe-improvements.md` 记录 08 的实现、测量、边界和回归结果。当前未提交、未推送、未部署，工作区还保留用户此前音乐播放器改动。
+
+## 3. 已运行验证与真实结果
+
+- 390×844、DPR 2 的 `us` 相册从 1,882 个 DOM 节点降到 1,224 个，hero slide 从 245 个降到 3 个，hero 图片节点从 420 个降到 5 个，首屏仍只加载 2 张媒体图片。浏览器 `performance.memory` 在本机返回量化固定值，未作为收益结论。
+- `bun --bun run check`、`bun --bun ./node_modules/typescript/bin/tsc --noEmit`、`git diff --check` 通过。Biome 保留现有 schema 版本和 `recommended` 弃用提示。
+- `bun test` 通过 53 项基础测试。最终构建执行 `MEDIA_DIR='' bun --bun run test:all` 的基础、构建、产物与 Chromium 结果为 53、7、9、122 项全部通过。
+- `PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun --bun run test:e2e` 通过 122 项 WebKit 测试、1,213 个断言，无失败或跳过。新增用例覆盖有限节点、完整末张直达、封面边界和照片预览。
+- 未测试真机 Safari、线上缓存命中和完整原图源目录上的中间档生成。没有运行 `make media`，未改写入库媒体清单。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 先运行 `git status --short --branch -uall && git diff --check`，确认 08 的页面、脚本、测试和文档改动没有混入媒体产物，并保留音乐播放器未提交改动。
+2. 若继续第四阶段 09，先阅读 `docs/photoswipe-improvements.md` 的 09 方案和 `src/scripts/lightbox.ts` 的 PhotoSwipe 初始化，测量当前默认相邻预加载与页面轮播预取的请求、等待和无用流量，再决定是否实现。
+3. 若不做 09，更新方案中 09 的决定和本交接，等待用户明确提交、推送或部署。不要运行 `make deploy`。
+
+## 5. 关键约束与已排雷结论
+
+- 继续使用 Bun、Biome、Astro strict 和 `/us/`。不碰仓库外原始照片、音乐或已入库媒体，不使用现有 WebP 作为原图，不在源目录不完整时运行 `make media`。
+- PhotoSwipe 的 `children: 'a[data-pswp]'` 依赖完整网格入口，hero 节点池不能移除网格链接。节点池索引必须和网格顺序一致，当前照片、前后相邻照片之外的 slide 不能留在 DOM。
+- 服务器初始封面仍保留首图转场和无脚本显示。客户端完成 shuffle 后再重建节点池，并在带 `?photo=` 的入口为活动 slide 设置共享封面缩略图，避免缩放起点和预览背景退化。
+- 旧的轻量测试夹具没有 `data-pswp-width` 和 `document.createElement`，保留兼容排序/轮播路径只是测试兼容，不影响正式页面的有限节点池。
+
 # 音乐按钮和自动播放优化交接（2026-12-29）
 
 ## 1. 当前总目标与验收标准

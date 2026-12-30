@@ -10,6 +10,8 @@ function createEntry(photo: DayPhoto, date: string, index: number, total: number
   figure.className = 'day-photo';
   const link = document.createElement('a');
   link.href = photo.large;
+  // 图片交给灯箱加载，避免 Astro 在触摸或恢复焦点时再按页面预取。
+  link.dataset.astroPrefetch = 'false';
   link.setAttribute(
     'aria-label',
     [photo.album, photo.alt || photo.caption, `第 ${index + 1} 张，共 ${total} 张`]

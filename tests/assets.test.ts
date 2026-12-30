@@ -249,6 +249,7 @@ if (process.env.TEST_DIST === '1') {
         const media = photoMedia(album.slug, photo.file);
         const link = links.get(`/us/${media?.large}`);
         if (!media || !link) throw Error('相册入口与媒体清单不匹配');
+        expect(link['data-astro-prefetch']).toBe('false');
         expect(link['data-date']).toBe(media.date);
         expect(link['data-pswp-width']).toBe(String(media.width));
         expect(link['data-pswp-height']).toBe(String(media.height));

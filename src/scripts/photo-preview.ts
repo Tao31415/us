@@ -1,3 +1,5 @@
+import { photoPreloadMode } from './photo-preload.ts';
+
 // 缓存命中时保持已绘制的清晰图。等 load 之后再 decode，避免唤醒远处的懒加载图片。
 export function revealPhoto(img: HTMLImageElement) {
   if (img.complete && img.naturalWidth) return;
@@ -19,6 +21,7 @@ export function revealPhoto(img: HTMLImageElement) {
 
 // 轮播的所有幻灯片叠在同一视口内，仅靠 loading="lazy" 会一次下载整组。
 export function loadSlide(slide: HTMLElement, priority: 'high' | 'low' = 'high') {
+  if (priority === 'low' && photoPreloadMode() !== 'default') return;
   for (const img of slide.querySelectorAll<HTMLImageElement>('img[data-large-src]')) {
     const src = img.dataset.largeSrc || slide.dataset.large;
     if (!src) continue;

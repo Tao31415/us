@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { type Browser, chromium, type Page, webkit } from 'playwright';
+import { type Browser, chromium, type Page, type Request, webkit } from 'playwright';
 import audioManifest from '../src/data/audio-manifest.json';
 import site from '../src/data/site.json';
 import { albums } from '../src/lib/albums';
@@ -175,6 +175,51 @@ test('慢网首页只取当前和下一张，轮播图与相册封面从各自�
 });
 
 const bigAlbum = albums.find((album) => album.photos.length >= 30);
+test.skipIf(!bigAlbum)('大相册只保留三张轮播节点，完整灯箱顺序仍可直达末张', async () => {
+  if (!bigAlbum) throw new Error('缺少大相册');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.clock.install();
+  await page.goto(`/us/albums/${bigAlbum.slug}/`);
+  await page.locator('.detail__hero').waitFor();
+
+  const initial = await page.evaluate(() => ({
+    slides: document.querySelectorAll('.detail__hero-slide').length,
+    images: document.querySelectorAll('.detail__hero img').length,
+    links: document.querySelectorAll('#album-photos a[data-pswp]').length,
+  }));
+  expect(initial).toEqual({ slides: 3, images: expect.any(Number), links: bigAlbum.photos.length });
+  expect(initial.images).toBeLessThanOrEqual(6);
+
+  const interval = Number(await page.locator('.detail__hero').getAttribute('data-interval'));
+  await page.locator('.detail__nav a').first().hover();
+  await page.clock.fastForward(interval);
+  const pool = await page.evaluate(() => {
+    const slides = [...document.querySelectorAll<HTMLElement>('.detail__hero-slide')];
+    const active = slides.find((slide) => slide.classList.contains('is-active'));
+    return {
+      count: slides.length,
+      indices: slides.map((slide) => Number(slide.dataset.index)).sort((a, b) => a - b),
+      active: Number(active?.dataset.index),
+    };
+  });
+  expect(pool.count).toBeLessThanOrEqual(3);
+  expect(pool.indices).toEqual(
+    [pool.active - 1, pool.active, pool.active + 1]
+      .map((index) => (index + bigAlbum.photos.length) % bigAlbum.photos.length)
+      .sort((a, b) => a - b),
+  );
+
+  const visible = page.locator('#album-photos a[data-pswp]:visible').last();
+  const lastIndex = await visible.evaluate((link) =>
+    [...document.querySelectorAll('#album-photos a[data-pswp]')].indexOf(link),
+  );
+  await visible.scrollIntoViewIfNeeded();
+  await visible.press('Enter');
+  await waitForViewer();
+  expect(await page.evaluate(() => window.pswp?.currIndex)).toBe(lastIndex);
+  await page.locator('.pswp__button--back').click();
+});
+
 test.skipIf(!bigAlbum)('慢网相册首图和网格淡入，远处的照片滚动到附近才加载', async () => {
   if (!bigAlbum) throw new Error('缺少大相册');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -552,6 +597,7 @@ test('只有一张照片的相册仍能点击大图，打开对应照片并返�
   await checkLightbox(src);
   expect(await page.locator('.pswp__button--arrow:visible').count()).toBe(0);
   expect(await page.locator('.pswp__counter').innerText()).toBe('1 / 1');
+  expect(await page.getByRole('button', { name: '按序号跳转' }).count()).toBe(0);
   await page.keyboard.press('Escape');
   expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
   expect(new URL(page.url()).pathname).toContain('/us/albums/');
@@ -1587,11 +1633,14 @@ test.skipIf(!multiPhotoAlbum)(
         const visible = links
           .filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0)
           .map((el) => el.dataset.photo);
+        const order = links.map((link) => link.dataset.photo);
         return {
           direct: new Set([active, ...visible]).size,
           grid: visible.length,
           duplicate: visible.includes(active),
-          ordered: links.every((link, i) => link.dataset.photo === slides[i]?.dataset.photo),
+          ordered: slides.every(
+            (slide) => order[Number(slide.dataset.index)] === slide.dataset.photo,
+          ),
         };
       });
       expect(state).toEqual({
@@ -2626,6 +2675,244 @@ const busiest = calendarDates.reduce(
   '',
 );
 
+function simulateConnection(connection: { effectiveType?: string; saveData?: boolean } | null) {
+  return page.addInitScript((value) => {
+    Object.defineProperty(navigator, 'connection', { configurable: true, value });
+  }, connection);
+}
+
+// 单独标记灯箱地址，排除同一张照片已被轮播或高 DPR 网格使用的情况。
+async function observePhotoRequests(day = false) {
+  if (day) await openCalendarDay(busiest);
+  else {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/us/albums/${bigAlbum?.slug}/`);
+  }
+  const links = page.locator(day ? '#day-photos a[data-pswp]' : '#album-photos a[data-pswp]');
+  const start = (await links.nth(4).isVisible()) ? 4 : 5;
+  const paths = await links.evaluateAll((items) =>
+    items.map((item, index) => {
+      const link = item as HTMLAnchorElement;
+      link.href += `?viewer=${index}`;
+      return link.pathname;
+    }),
+  );
+  const requests: number[] = [];
+  page.on('request', (req) => {
+    const index = new URL(req.url()).searchParams.get('viewer');
+    if (index !== null) requests.push(Number(index) - start);
+  });
+  const link = links.nth(start);
+  await link.scrollIntoViewIfNeeded();
+  return { start, link, links, requests, paths };
+}
+
+for (const day of [false, true]) {
+  test.skipIf(day ? dated.filter((p) => p.date === busiest).length < 10 : !bigAlbum)(
+    `自适应预加载 · ${day ? '当日照片在 2G 下' : '相册在省流量模式下'}只取当前大图，正反翻页不重复请求`,
+    async () => {
+      await simulateConnection(
+        day ? { effectiveType: '2g' } : { saveData: true, effectiveType: '4g' },
+      );
+      const { start, link, requests, paths } = await observePhotoRequests(day);
+      await link.click();
+      await waitForViewer();
+      await checkLightbox(paths[start]);
+      expect(requests).toEqual([0]);
+      expect(await link.getAttribute('data-astro-prefetch')).toBe('false');
+      let previous = 0;
+      for (const offset of [1, 2, 1, 0, -1]) {
+        await turnPhoto(start + offset, offset > previous ? 'ArrowRight' : 'ArrowLeft');
+        await checkLightbox(paths[start + offset]);
+        previous = offset;
+      }
+      await page.keyboard.press('Escape');
+      await page.locator('.pswp').waitFor({ state: 'detached' });
+      expect(requests).toEqual([0, 1, 2, -1]);
+    },
+  );
+}
+
+test.skipIf(!bigAlbum)(
+  '自适应预加载 · 网络信息不可用时保留默认范围，聚焦链接不预取 WebP',
+  async () => {
+    await simulateConnection(null);
+    await page.clock.install();
+    const { start, link, requests, paths } = await observePhotoRequests();
+    await link.focus();
+    await page.clock.fastForward(500);
+    await link.press('Enter');
+    await waitForViewer();
+    await checkLightbox(paths[start]);
+    await page.waitForFunction(() => {
+      const viewer = window.pswp;
+      return (
+        viewer &&
+        [-1, 1, 2].every(
+          (offset) =>
+            viewer.contentLoader.getContentByIndex(viewer.currIndex + offset)?.state === 'loaded',
+        )
+      );
+    });
+    await page.keyboard.press('Escape');
+    await albumFocus();
+    await page.clock.fastForward(500);
+    expect(requests.sort((a, b) => a - b)).toEqual([-1, 0, 1, 2]);
+    expect(await link.getAttribute('data-astro-prefetch')).toBe('false');
+  },
+);
+
+test.skipIf(!bigAlbum)('自适应预加载 · 3G 等当前图成功后才沿翻页方向预取一张', async () => {
+  await simulateConnection({ effectiveType: '3g' });
+  const { start, link, requests, paths } = await observePhotoRequests();
+  const release = await holdPhotos(new RegExp(`[?]viewer=${start}$`));
+  try {
+    await link.press('Enter');
+    await waitForViewer();
+    await page.locator('.pswp__item[aria-hidden="false"] img.pswp__img--placeholder').waitFor();
+    expect(requests).toEqual([0]);
+  } finally {
+    release();
+  }
+  await checkLightbox(paths[start]);
+  async function waitForNeighbor(offset: number) {
+    await page.waitForFunction(
+      (index) => window.pswp?.contentLoader.getContentByIndex(index)?.state === 'loaded',
+      start + offset,
+    );
+  }
+  await waitForNeighbor(1);
+  expect(requests).toEqual([0, 1]);
+  await turnPhoto(start + 1);
+  await waitForNeighbor(2);
+  await turnPhoto(start, 'ArrowLeft');
+  await waitForNeighbor(-1);
+  await turnPhoto(start - 1, 'ArrowLeft');
+  await checkLightbox(paths[start - 1]);
+  await waitForNeighbor(-2);
+  expect(requests).toEqual([0, 1, 2, -1, -2]);
+  // 一次跨过多张时也应按移动方向预取，避免把正向跳转判成反向。
+  await page.evaluate((index) => window.pswp?.goTo(index), start + 4);
+  await checkLightbox(paths[start + 4]);
+  await waitForNeighbor(5);
+  expect(requests.slice(-2)).toEqual([4, 5]);
+});
+
+test.skipIf(!bigAlbum)('自适应预加载 · 灯箱内网络切换后新请求按新的偏好加载', async () => {
+  await simulateConnection({ effectiveType: '3g' });
+  const { start, link, requests, paths } = await observePhotoRequests();
+  const release = await holdPhotos(new RegExp(`[?]viewer=${start}$`));
+  try {
+    await link.press('Enter');
+    await waitForViewer();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'connection', { value: { saveData: true } });
+    });
+  } finally {
+    release();
+  }
+  await checkLightbox(paths[start]);
+  await turnPhoto(start + 1);
+  await checkLightbox(paths[start + 1]);
+  expect(requests).toEqual([0, 1]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'connection', { value: { effectiveType: '4g' } });
+  });
+  await turnPhoto(start + 2);
+  await checkLightbox(paths[start + 2]);
+  await page.waitForFunction(
+    (index) => window.pswp?.contentLoader.getContentByIndex(index)?.state === 'loaded',
+    start + 4,
+  );
+  expect(requests.sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'connection', { value: { effectiveType: '2g' } });
+  });
+  await turnPhoto(start + 3);
+  await turnPhoto(start + 4);
+  await checkLightbox(paths[start + 4]);
+  expect(requests).toHaveLength(5);
+});
+
+test.skipIf(!bigAlbum)('自适应预加载 · 省流量模式跨首尾按需加载，失败时只重试当前图', async () => {
+  await simulateConnection({ saveData: true });
+  const { start, links, requests, paths } = await observePhotoRequests();
+  const last = paths.length - 1;
+  const from = (await links.first().isVisible()) ? 0 : last;
+  const to = from === 0 ? last : 0;
+  await page.route(
+    (url) => url.search === `?viewer=${to}`,
+    (route) => route.abort(),
+  );
+  await links.nth(from).press('Enter');
+  await waitForViewer();
+  await checkLightbox(paths[from]);
+  await turnPhoto(to, from === 0 ? 'ArrowLeft' : 'ArrowRight');
+  const retry = page.getByRole('button', { name: '重新加载这张照片' });
+  await retry.waitFor();
+  await page.locator('.pswp__item[aria-hidden="false"] img.pswp__img--placeholder').waitFor();
+  await retry.click();
+  await checkLightbox(paths[to]);
+  expect(requests).toEqual([from - start, to - start, to - start]);
+  expect(await retry.isVisible()).toBe(false);
+});
+
+test.skipIf(!bigAlbum)('自适应预加载 · 3G 在当前大图返回前退出不会再取下一张', async () => {
+  await simulateConnection({ effectiveType: '3g' });
+  const { start, link, requests } = await observePhotoRequests();
+  const pattern = new RegExp(`[?]viewer=${start}$`);
+  const release = await holdPhotos(pattern);
+  const done = Promise.withResolvers<void>();
+  const finish = (req: Request) => {
+    if (pattern.test(req.url())) done.resolve();
+  };
+  page.on('requestfinished', finish);
+  page.on('requestfailed', finish);
+  try {
+    await link.press('Enter');
+    await waitForViewer();
+    await page.keyboard.press('Escape');
+    await albumFocus();
+  } finally {
+    release();
+  }
+  await done.promise;
+  expect(requests).toEqual([0]);
+});
+
+for (const detail of [false, true]) {
+  test.skipIf(detail ? !bigAlbum : site.hero.slides.length < 3)(
+    `自适应预加载 · ${detail ? '相册' : '首页'}弱网轮播只加载当前图，网络恢复后继续预取`,
+    async () => {
+      await simulateConnection({ effectiveType: detail ? 'slow-2g' : '3g' });
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.clock.install();
+      if (detail) await page.goto(`/us/albums/${bigAlbum?.slug}/`);
+      else await home();
+      const root = page.locator(detail ? '.detail__hero' : '.hero');
+      const image = detail ? '.detail__hero-img' : '.hero-img';
+      const current = root.locator(`.is-active ${image}`);
+      const first = await current.getAttribute('src');
+      expect(first).toBeTruthy();
+      expect(await root.locator(`${image}[src]`).count()).toBe(1);
+      await page
+        .locator(detail ? '.detail__nav a' : '[data-calendar-open]')
+        .first()
+        .hover();
+      const interval = Number(await root.getAttribute('data-interval'));
+      await page.clock.fastForward(interval);
+      expect(await current.getAttribute('src')).not.toBe(first);
+      expect(await current.getAttribute('fetchpriority')).toBe('high');
+      expect(await root.locator(`${image}[src]`).count()).toBe(2);
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'connection', { value: { effectiveType: '4g' } });
+      });
+      await page.clock.fastForward(interval);
+      expect(await root.locator(`${image}[fetchpriority=low]`).count()).toBe(1);
+    },
+  );
+}
+
 for (const day of [false, true]) {
   test.skipIf(day ? dated.filter((p) => p.date === busiest).length < 2 : !bigAlbum)(
     `看图工具栏 · ${day ? '当日照片' : '相册'}只有一个返回入口，按顺序朗读、缩放和翻页`,
@@ -2696,6 +2983,397 @@ for (const day of [false, true]) {
   );
 }
 
+const viewerButton = (name: string) =>
+  page.locator('.pswp').getByRole('button', { name, exact: true });
+
+async function openDesktopViewer() {
+  await page.goto(`/us/albums/${bigAlbum?.slug}/`);
+  await page.locator('.detail__open').press('Enter');
+  await waitForViewer();
+}
+
+async function zoomRatio() {
+  await page.waitForFunction(() => !window.pswp?.animations.activeAnimations.length);
+  return page.evaluate(() => {
+    const slide = window.pswp?.currSlide;
+    if (!slide) throw Error('缺少当前照片');
+    return slide.currZoomLevel / slide.zoomLevels.initial;
+  });
+}
+
+for (const motion of ['reduce', 'no-preference'] as const) {
+  test.skipIf(!bigAlbum)(`桌面看图 · ${motion} 加减、还原和翻页同步实际倍率`, async () => {
+    await page.emulateMedia({ reducedMotion: motion });
+    await openDesktopViewer();
+    const fit = viewerButton('适应屏幕');
+    expect(await fit.count()).toBe(1);
+    expect(await fit.innerText()).toBe('100%');
+    expect(await fit.getAttribute('aria-keyshortcuts')).toBe('0');
+    const initial = await page.evaluate(() => window.pswp?.currIndex ?? -1);
+    await page.keyboard.press('Shift+Equal');
+    expect(await zoomRatio()).toBeCloseTo(1.25);
+    expect(await fit.innerText()).toBe('125%');
+    await viewerButton('逐级放大').click();
+    expect(await zoomRatio()).toBeCloseTo(1.25 ** 2);
+    await page.keyboard.press('-');
+    expect(await zoomRatio()).toBeCloseTo(1.25);
+    await viewerButton('逐级缩小').click();
+    expect(await zoomRatio()).toBe(1);
+    await page.keyboard.press('-');
+    expect(await zoomRatio()).toBe(1);
+    for (let i = 0; i < 10; i++) await page.keyboard.press('=');
+    const max = await page.evaluate(() => {
+      const levels = window.pswp?.currSlide?.zoomLevels;
+      if (!levels) throw Error('缺少照片倍率');
+      return levels.max / levels.initial;
+    });
+    expect(await zoomRatio()).toBe(max);
+    expect(await fit.innerText()).toBe(`${Math.round(max * 100)}%`);
+    await page.keyboard.press('0');
+    expect(await zoomRatio()).toBe(1);
+    await page.keyboard.press('z');
+    const toggled = await zoomRatio();
+    expect(toggled).toBeGreaterThan(1);
+    expect(await fit.innerText()).toBe(`${Math.round(toggled * 100)}%`);
+    await fit.click();
+    expect(await zoomRatio()).toBe(1);
+    await page.mouse.dblclick(640, 360);
+    expect(await zoomRatio()).toBeCloseTo(toggled);
+    await turnPhoto((initial + 1) % (await page.locator('#album-photos a').count()));
+    expect(await zoomRatio()).toBe(1);
+    expect(await fit.innerText()).toBe('100%');
+  });
+}
+
+for (const day of [false, true]) {
+  test.skipIf(day ? dated.filter((p) => p.date === busiest).length < 10 : !bigAlbum)(
+    `桌面看图 · ${day ? '当日' : '相册'}按当前顺序跳转，保留省流量、分享、历史与焦点`,
+    async () => {
+      await simulateConnection({ saveData: true });
+      const { start, links, link, paths, requests } = await observePhotoRequests(day);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await link.press('Enter');
+      await waitForViewer();
+      await checkLightbox(paths[start]);
+      const length = await page.evaluate(() => history.length);
+      const jump = viewerButton('按序号跳转');
+      expect(await jump.count()).toBe(1);
+      const field = page.getByRole('textbox', { name: '照片序号' });
+      await jump.press('Enter');
+      expect(await field.inputValue()).toBe(String(start + 1));
+      expect(await field.evaluate((el) => el.matches(':focus'))).toBe(true);
+      for (const value of ['', '0', '-1', '1.5', '1e1', String(paths.length + 1)]) {
+        await field.fill(value);
+        await field.press('Enter');
+        expect(await field.getAttribute('aria-invalid')).toBe('true');
+        expect(await page.locator('.pswp [role=alert]').innerText()).toContain(
+          String(paths.length),
+        );
+        expect(await page.evaluate(() => window.pswp?.currIndex)).toBe(start);
+      }
+      const end = (await links.last().isVisible()) ? paths.length - 1 : 0;
+      for (const i of [paths.length - 1 - end, end]) {
+        if (!(await field.isVisible())) await jump.click();
+        await field.fill(String(i + 1));
+        if (i === end) await viewerButton('前往').click();
+        else await field.press('Enter');
+        await checkLightbox(paths[i]);
+        expect(await field.isVisible()).toBe(false);
+        expect(await jump.evaluate((el) => el.matches(':focus'))).toBe(true);
+        expect(await page.locator('.pswp__counter').innerText()).toBe(`${i + 1} / ${paths.length}`);
+        expect(new URL(page.url()).searchParams.get('photo')).toBe(
+          await links.nth(i).getAttribute(day ? 'data-photo-id' : 'data-photo'),
+        );
+      }
+      expect(requests).toEqual([0, paths.length - 1 - end - start, end - start]);
+      expect(await page.evaluate(() => history.length)).toBe(length);
+      await page.goBack();
+      await page.locator('.pswp').waitFor({ state: 'detached' });
+      await page.waitForFunction(
+        (a) => a === document.activeElement,
+        await links.nth(end).elementHandle(),
+      );
+      await page.goForward();
+      await checkLightbox(paths[end]);
+    },
+  );
+}
+
+test.skipIf(!bigAlbum)('桌面看图 · 输入、播放器、组合键和其他弹窗不触发看图快捷键', async () => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', { value: undefined }),
+  );
+  await openDesktopViewer();
+  const url = page.url();
+  const unchanged = async () => {
+    expect(await zoomRatio()).toBe(1);
+    expect(page.url()).toBe(url);
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  };
+  const type = async () => {
+    for (const key of ['ArrowLeft', '0', '-', 'f', 'z', 'Shift+Equal'])
+      await page.keyboard.press(key);
+    await unchanged();
+  };
+  // 用可取消事件核实浏览器组合键未被 preventDefault，避免真的触发浏览器查找或缩放。
+  expect(
+    await page.evaluate(() =>
+      [
+        { key: 'f', metaKey: true },
+        { key: 'f', ctrlKey: true },
+        { key: '=', ctrlKey: true },
+        { key: '-', altKey: true },
+        { key: '+', metaKey: true },
+        { key: '=', isComposing: true },
+      ].every((init) =>
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          }),
+        ),
+      ),
+    ),
+  ).toBe(true);
+  await unchanged();
+  const jump = viewerButton('按序号跳转');
+  await jump.press('Enter');
+  const input = page.getByRole('textbox', { name: '照片序号' });
+  await input.fill('');
+  await type();
+  expect(await input.inputValue()).toContain('0-fz');
+  await page.keyboard.press('Escape');
+  expect(await jump.evaluate((el) => el.matches(':focus'))).toBe(true);
+  await viewerButton('复制单张照片链接').press('Enter');
+  const copy = page.getByLabel('单张照片链接', { exact: true });
+  await copy.waitFor();
+  await type();
+  await jump.click();
+  expect(await copy.isVisible()).toBe(false);
+  await infoButton().click();
+  expect(await input.isVisible()).toBe(false);
+  await page.keyboard.press('f');
+  await page.keyboard.press('=');
+  await unchanged();
+  await jump.click();
+  expect(await infoPanel().isVisible()).toBe(false);
+  await page.keyboard.press('Escape');
+  await page.locator('.player-toggle').press('Enter');
+  await page.locator('[data-progress]').focus();
+  await type();
+  await page.keyboard.press('Escape');
+  await type();
+  await page.evaluate(() => {
+    const overlay = document.createElement('dialog');
+    overlay.innerHTML = '<button>确定</button>';
+    document.body.append(overlay);
+    overlay.showModal();
+  });
+  await type();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog:modal').waitFor({ state: 'hidden' });
+  await unchanged();
+});
+
+test.skipIf(!bigAlbum)(
+  '桌面看图 · 缩窄时关闭跳转并保留焦点，转回桌面和沉浸模式可继续操作',
+  async () => {
+    await openDesktopViewer();
+    const jump = viewerButton('按序号跳转');
+    await jump.click();
+    await page.setViewportSize({ width: 900, height: 800 });
+    await jump.waitFor({ state: 'hidden' });
+    expect(await page.locator('.pswp__jump').isVisible()).toBe(false);
+    expect(await page.locator('.pswp:focus').count()).toBe(1);
+    await page.keyboard.press('f');
+    await page.keyboard.press('=');
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    expect(await zoomRatio()).toBe(1);
+    await page.setViewportSize({ width: 901, height: 800 });
+    await jump.waitFor();
+    await page.keyboard.press('Tab');
+    expect(await viewerButton('返回相册').evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.keyboard.press('Tab');
+    expect(await jump.evaluate((el) => el.matches(':focus'))).toBe(true);
+    await page.keyboard.press('Enter');
+    await page.mouse.click(450, 400);
+    await checkControls(false);
+    expect(await page.locator('.pswp__jump').isVisible()).toBe(false);
+    await page.keyboard.press('=');
+    expect(await zoomRatio()).toBeCloseTo(1.25);
+    await page.keyboard.press('Tab');
+    await checkControls(true);
+    expect(await viewerButton('适应屏幕').innerText()).toBe('125%');
+    await page.setViewportSize({ width: 1920, height: 1200 });
+    await page.waitForFunction(() => window.pswp?.viewportSize.x === 1920);
+    expect(await zoomRatio()).toBeGreaterThanOrEqual(1);
+  },
+);
+
+test.skipIf(!bigAlbum)('桌面看图 · 全屏按键和按钮、Esc 分层退出，关闭时释放全屏', async () => {
+  await openDesktopViewer();
+  const enter = viewerButton('进入全屏');
+  const leave = viewerButton('退出全屏');
+  const available = await page.evaluate(() => document.fullscreenEnabled);
+  expect(await enter.count()).toBe(available ? 1 : 0);
+  if (!available) return;
+  expect(await enter.getAttribute('aria-keyshortcuts')).toBe('F');
+  const url = page.url();
+  await enter.press('Enter');
+  await leave.waitFor();
+  expect(
+    await page.evaluate(() =>
+      document.fullscreenElement?.contains(document.querySelector('[data-player]')),
+    ),
+  ).toBe(true);
+  await page.locator('.player-toggle').click({ trial: true });
+  await page.keyboard.press('f');
+  await enter.waitFor();
+  expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  expect(await enter.evaluate((el) => el.matches(':focus'))).toBe(true);
+  await page.keyboard.press('f');
+  await leave.waitFor();
+  await page.keyboard.press('Escape');
+  await enter.waitFor();
+  expect(page.url()).toBe(url);
+  expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  expect(await page.locator('.pswp :focus,.pswp:focus').count()).toBe(1);
+  await page.keyboard.press('Escape');
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  await page.locator('.detail__open').press('Enter');
+  await waitForViewer();
+  await enter.click();
+  await leave.waitFor();
+  await viewerButton('返回相册').click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  await page.keyboard.press('f');
+  expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+});
+
+test.skipIf(!bigAlbum)('桌面看图 · 跳回隐藏封面后返回首图，保留地址和网格顺序', async () => {
+  await page.goto(`/us/albums/${bigAlbum?.slug}/`);
+  const links = page.locator('#album-photos a[data-pswp]');
+  const order = () => links.evaluateAll((nodes) => nodes.map((el) => el.getAttribute('href')));
+  const before = await order();
+  const cover = await links.evaluateAll((nodes) =>
+    nodes.findIndex((el) => !!el.closest('[hidden]')),
+  );
+  expect(cover).toBeGreaterThanOrEqual(0);
+  const url = page.url();
+  await links.nth((cover + 12) % before.length).press('Enter');
+  await waitForViewer();
+  await viewerButton('按序号跳转').click();
+  await page.keyboard.type(String(cover + 1));
+  await page.keyboard.press('Tab');
+  expect(await viewerButton('前往').evaluate((el) => el.matches(':focus'))).toBe(true);
+  await page.keyboard.press('Enter');
+  await checkLightbox(before[cover]);
+  await page.keyboard.press('Escape');
+  await page.waitForURL(url);
+  expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+  expect((await order()).every((path, i) => path === before[i])).toBe(true);
+  await page.keyboard.press('Enter');
+  await checkLightbox(before[cover]);
+});
+
+test.skipIf(dated.filter((row) => row.date === busiest).length < 2 || !audioManifest.tracks.length)(
+  '桌面看图 · 当日全屏中音乐不断，外部退出和后退保持焦点与层级',
+  async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(`/us/?date=${busiest}`);
+    await page.locator('#day-dialog[open][aria-busy=false]').waitFor();
+    await page.locator('[data-quick]').click();
+    await waitForMusic();
+    const audio = await page.locator('audio').elementHandle();
+    const links = page.locator('#day-photos a[data-pswp]');
+    await links.first().press('Enter');
+    await waitForViewer();
+    if (await page.evaluate(() => document.fullscreenEnabled)) {
+      await page.keyboard.press('f');
+      await viewerButton('退出全屏').waitFor();
+      await page.locator('.player-toggle').press('Enter');
+      await page.locator('[data-progress]').press('f');
+      expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+      await page.locator('.player-toggle').press('Enter');
+      await viewerButton('退出全屏').focus();
+      await page.evaluate(() => document.exitFullscreen());
+      await viewerButton('进入全屏').waitFor();
+      expect(await viewerButton('进入全屏').evaluate((el) => el.matches(':focus'))).toBe(true);
+      await page.keyboard.press('Enter');
+      await viewerButton('退出全屏').waitFor();
+    }
+    await turnPhoto(1);
+    await page.goBack();
+    await page.locator('.pswp').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !document.fullscreenElement);
+    await page.locator('#day-photos a:focus').waitFor();
+    expect(await links.nth(1).evaluate((el) => el.matches(':focus'))).toBe(true);
+    expect(
+      await page.evaluate(
+        (el) =>
+          el === document.querySelector('audio') && el instanceof HTMLAudioElement && !el.paused,
+        audio,
+      ),
+    ).toBe(true);
+    await page.goBack();
+    await page.locator('#calendar-dialog[open]').waitFor();
+  },
+);
+
+for (const mode of ['不支持', '拒绝', '此前已全屏', '迟到'] as const) {
+  test.skipIf(!bigAlbum)(`桌面看图 · 全屏${mode}时安全退出，保留其他查看操作`, async () => {
+    await page.addInitScript((mode) => {
+      let current: Element | null = null;
+      if (mode === '此前已全屏')
+        document.addEventListener('DOMContentLoaded', () => {
+          current = document.documentElement;
+        });
+      Object.defineProperties(document, {
+        fullscreenEnabled: { value: mode !== '不支持' },
+        fullscreenElement: { get: () => current },
+        exitFullscreen: {
+          value: async () => {
+            document.body.dataset.exited = '1';
+            current = null;
+            document.dispatchEvent(new Event('fullscreenchange'));
+          },
+        },
+      });
+      Object.defineProperty(Element.prototype, 'requestFullscreen', {
+        value: async function (this: Element) {
+          document.body.dataset.requested = '1';
+          if (mode !== '迟到') throw new DOMException('denied', 'NotAllowedError');
+          await new Promise((resolve) =>
+            document.addEventListener('allow-fullscreen', resolve, { once: true }),
+          );
+          current = this;
+          document.dispatchEvent(new Event('fullscreenchange'));
+        },
+      });
+    }, mode);
+    await openDesktopViewer();
+    const enter = viewerButton('进入全屏');
+    const canRequest = mode === '拒绝' || mode === '迟到';
+    expect(await enter.count()).toBe(Number(canRequest));
+    await page.keyboard.press('f');
+    expect(await page.locator('body[data-requested]').count()).toBe(Number(canRequest));
+    if (mode === '拒绝') {
+      await enter.waitFor({ state: 'hidden' });
+      expect(await page.getByText('浏览器未允许全屏').isVisible()).toBe(true);
+    }
+    await page.keyboard.press('=');
+    expect(await zoomRatio()).toBeCloseTo(1.25);
+    await viewerButton('返回相册').click();
+    expect(await albumFocus()).toEqual({ index: 'hero', visible: true });
+    if (mode === '迟到')
+      await page.evaluate(() => document.dispatchEvent(new Event('allow-fullscreen')));
+    expect(await page.locator('body[data-exited]').count()).toBe(Number(mode === '迟到'));
+    expect(await page.evaluate(() => !!document.fullscreenElement)).toBe(mode === '此前已全屏');
+  });
+}
+
 for (const motion of ['reduce', 'no-preference'] as const) {
   test.skipIf(!dated.length)(
     `看图工具栏 · ${motion} 窄屏、横屏和安全区内控件能命中且互不遮挡`,
@@ -2749,7 +3427,8 @@ for (const motion of ['reduce', 'no-preference'] as const) {
             const info = document.querySelector<HTMLElement>('.pswp__info:not([hidden])');
             if (info && (info.clientWidth < info.scrollWidth || info.clientHeight < 44))
               errors.push('信息区溢出或无法阅读');
-            if (nodes.length !== 12) errors.push('缺少预期控件');
+            const extra = innerWidth > 900 ? 4 + Number(document.fullscreenEnabled) : 0;
+            if (nodes.length !== 12 + extra) errors.push('缺少预期控件');
             for (const [i, node] of nodes.entries()) {
               const r = node.getBoundingClientRect();
               const name = node.className;
