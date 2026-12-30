@@ -46,15 +46,27 @@ beforeEach(async () => {
   errors = [];
   await openPage();
 });
-async function openPage(hasTouch = false) {
-  page = await browser.newPage({ baseURL: server.url.href, reducedMotion: 'reduce', hasTouch });
+async function openPage(hasTouch = false, prefs: object | null = { autoplay: false }) {
+  page = await browser.newPage({
+    baseURL: server.url.href,
+    reducedMotion: 'reduce',
+    hasTouch,
+    storageState: {
+      cookies: [],
+      origins: prefs
+        ? [
+            {
+              origin: server.url.origin,
+              localStorage: [{ name: 'us:player-prefs', value: JSON.stringify(prefs) }],
+            },
+          ]
+        : [],
+    },
+  });
   page.setDefaultTimeout(7000);
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('response', (res) => {
     if (res.status() >= 400) errors.push(`${res.status()} ${res.request().resourceType()}`);
-  });
-  await page.addInitScript(() => {
-    localStorage.setItem('us:player-prefs', JSON.stringify({ autoplay: false }));
   });
 }
 afterEach(async () => {
@@ -244,6 +256,262 @@ async function play() {
   });
 }
 
+// 只拒绝第一次无手势播放，其余请求走真实媒体栈。不同引擎和用户配置的默认策略不同。
+async function blockedPlayer() {
+  await page.close();
+  await openPage(true, null);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      const count = Number(this.dataset.attempts ?? 0) + 1;
+      this.dataset.attempts = String(count);
+      if (count === 1)
+        return Promise.reject(new DOMException('Gesture required', 'NotAllowedError'));
+      return play.call(this);
+    };
+  });
+  await home();
+  await page.locator('.player-hint').waitFor();
+}
+
+async function waitForMusic() {
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('audio');
+    return (
+      audio && !audio.paused && audio.currentTime > 0 && audio.closest('[data-state="playing"]')
+    );
+  });
+}
+
+test('音乐 · 受限时键盘、切图和日历不启动音乐，轻触首页背景只恢复一次', async () => {
+  await blockedPlayer();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Tab');
+  await page.locator('[data-hero-step="1"]').tap();
+  await page.locator('[data-calendar-open]').first().tap();
+  await page.locator('dialog:modal').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog:modal').waitFor({ state: 'hidden' });
+  expect(await page.locator('audio').getAttribute('data-attempts')).toBe('1');
+  await page.touchscreen.tap(185, 355);
+  await waitForMusic();
+  expect(await page.locator('audio').getAttribute('data-attempts')).toBe('2');
+  expect(await page.locator('.player-hint').isHidden()).toBe(true);
+});
+
+test('音乐 · 首次打开歌单再点播放不会立即暂停或重复请求，切歌也只播放一次', async () => {
+  await blockedPlayer();
+  await page.locator('.player-toggle').tap();
+  expect(await page.locator('audio').getAttribute('data-attempts')).toBe('1');
+  await page.locator('[data-play]').tap();
+  await waitForMusic();
+  expect(await page.locator('audio').getAttribute('data-attempts')).toBe('2');
+  await page.locator('[data-next]').tap();
+  await waitForMusic();
+  expect(await page.locator('audio').getAttribute('data-attempts')).toBe('3');
+  await page.evaluate(() => document.querySelector('audio')?.pause());
+  await page.locator('[data-state="paused"]').waitFor();
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('us:player-prefs') || '{}').autoplay),
+  ).toBe(true);
+});
+
+test('音乐 · 音频不可用时显示失败并允许重试原曲', async () => {
+  const pattern = '**/audio/*.m4a';
+  let requests = 0;
+  await page.route(pattern, (route) => {
+    requests++;
+    return route.abort();
+  });
+  await home();
+  await page.locator('.player-toggle').click();
+  await page.locator('[data-play]').click();
+  await page.locator('[data-player][data-state="error"]').waitFor();
+  expect(await page.locator('[data-status]').textContent()).toContain('失败');
+  const src = await page.locator('audio').getAttribute('src');
+  expect(requests).toBeGreaterThan(0);
+  await page.unroute(pattern);
+  await page.locator('[data-play]').click();
+  await waitForMusic();
+  expect(await page.locator('audio').getAttribute('src')).toBe(src);
+  expect(await page.locator('.player-hint').isHidden()).toBe(true);
+});
+
+test('音乐 · 暂停缓冲中的歌曲后，迟到的响应不会开启音乐', async () => {
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/audio/*.m4a', async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto('/us/', { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-player][data-bound=true]').waitFor();
+    await page.locator('.player-toggle').click();
+    await page.locator('[data-play]').click();
+    await page.locator('[data-player][data-state="loading"]').waitFor();
+    expect(await page.locator('.player.is-playing').count()).toBe(0);
+    await page.locator('[data-play]').click();
+    await page.locator('[data-state="paused"]').waitFor();
+  } finally {
+    gate.resolve();
+  }
+  await page.waitForFunction(() => !!document.querySelector('audio')?.readyState);
+  expect(await page.locator('audio').evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+  expect(await page.locator('.player-hint').isHidden()).toBe(true);
+});
+
+test('音乐 · 唱片可直接播放和暂停，状态图标与进度环在减少动效时也能辨认', async () => {
+  await blockedPlayer();
+  const quick = page.locator('[data-quick]');
+  expect(await quick.locator('.player-note').isVisible()).toBe(true);
+  await quick.tap();
+  await waitForMusic();
+  expect(await page.locator('.player-panel').isHidden()).toBe(true);
+  expect(await quick.getAttribute('aria-label')).toBe('暂停音乐');
+  expect(await quick.locator('.player-wave').isVisible()).toBe(true);
+  expect(
+    await quick.locator('.player-disc').evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe('none');
+  await page.evaluate(() => {
+    const audio = document.querySelector('audio');
+    if (audio) audio.currentTime = audio.duration / 2;
+  });
+  await page.waitForFunction(
+    () =>
+      Number(
+        document.querySelector<HTMLElement>('[data-player]')?.style.getPropertyValue('--played'),
+      ) >= 49,
+  );
+  await quick.tap();
+  await page.locator('[data-state="paused"]').waitFor();
+  expect(await quick.locator('.player-resume').isVisible()).toBe(true);
+  await page.touchscreen.tap(185, 355);
+  expect(await page.locator('audio').evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+  expect(await page.locator('audio').getAttribute('data-attempts')).toBe('2');
+});
+
+test('音乐 · 关闭自动播放后预选进度和刷新都没有音频请求，播放时再从保存位置开始', async () => {
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/audio/')) requests.push(request.url());
+  });
+  await home();
+  const open = page.locator('.player-toggle');
+  const slider = page.locator('[data-progress]');
+  await open.click();
+  await slider.press('ArrowRight');
+  await slider.press('ArrowRight');
+  expect(await slider.getAttribute('aria-valuetext')).toStartWith('0:10 / ');
+  await page.reload();
+  await open.click();
+  expect(await slider.getAttribute('aria-valuetext')).toStartWith('0:10 / ');
+  expect(await page.locator('audio').getAttribute('src')).toBeNull();
+  expect(requests).toEqual([]);
+  await page.locator('[data-play]').click();
+  await waitForMusic();
+  expect(requests.length).toBeGreaterThan(0);
+  const audioTime = () => page.locator('audio').evaluate((el: HTMLAudioElement) => el.currentTime);
+  expect(await audioTime()).toBeGreaterThanOrEqual(10);
+  await slider.press('ArrowRight');
+  await page.locator('[data-play]').click();
+  const saved = await audioTime();
+  await page.reload();
+  await page.locator('[data-quick]').click();
+  await waitForMusic();
+  expect(Math.abs((await audioTime()) - saved)).toBeLessThan(2);
+});
+
+test.skipIf(audioManifest.tracks.length < 2)(
+  '音乐 · 上一首、下一首和自然结束首尾循环，重开歌单定位到当前曲目',
+  async () => {
+    await home();
+    await page.setViewportSize({ width: 320, height: 568 });
+    const open = page.locator('.player-toggle');
+    const active = page.locator('.player-track[aria-current="true"]');
+    await open.click();
+    await page.locator('[data-prev]').click();
+    await waitForMusic();
+    expect(await active.getAttribute('data-track-id')).toBe(
+      audioManifest.tracks[audioManifest.tracks.length - 1].id,
+    );
+    await page.locator('.player-close').click();
+    await open.click();
+    expect(
+      await active.evaluate((el) => {
+        const item = el.getBoundingClientRect();
+        const list = el.closest('ul')?.getBoundingClientRect();
+        return !!list && item.top >= list.top - 1 && item.bottom <= list.bottom + 1;
+      }),
+    ).toBe(true);
+    await page.locator('[data-next]').click();
+    await waitForMusic();
+    expect(await active.getAttribute('data-track-id')).toBe(audioManifest.tracks[0].id);
+    await page.evaluate(() => {
+      const audio = document.querySelector('audio');
+      if (audio) audio.currentTime = audio.duration - 0.25;
+    });
+    await page
+      .locator('.player-track[aria-current=true]')
+      .and(page.locator('.player-track').nth(1))
+      .waitFor();
+    await waitForMusic();
+    expect(
+      await page.locator('audio').evaluate((a: HTMLAudioElement) => a.currentTime),
+    ).toBeLessThan(3);
+    const prefs = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('us:player-prefs') || '{}'),
+    );
+    expect(prefs.trackId).toBe(audioManifest.tracks[1].id);
+    expect(prefs.autoplay).toBe(true);
+    expect(prefs.position).toBe(0);
+  },
+);
+
+test('音乐 · 面板在窄屏和短横屏的操作区域都可直接点按', async () => {
+  await blockedPlayer();
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [568, 320],
+    [900, 390],
+    [901, 390],
+    [915, 412],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('.player-toggle').tap();
+    expect(await page.locator('.player-hint').isHidden()).toBe(true);
+    const result = await page.evaluate(() => {
+      const selectors = [
+        '.player-toggle',
+        '.player-close',
+        '[data-prev]',
+        '[data-play]',
+        '[data-next]',
+        '[data-progress]',
+        '.player-track',
+      ];
+      return selectors.filter((s) => {
+        const el = document.querySelector(s);
+        if (!el) return true;
+        const b = el.getBoundingClientRect();
+        return (
+          b.width < 44 ||
+          b.height < 44 ||
+          b.top < 0 ||
+          b.left < 0 ||
+          b.right > innerWidth ||
+          b.bottom > innerHeight ||
+          !el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
+        );
+      });
+    });
+    expect(result, [width, height].join('×')).toEqual([]);
+    await page.keyboard.press('Escape');
+    expect(await page.locator('.player-toggle:focus').count()).toBe(1);
+  }
+});
+
 test('手动暂停后，首页轮播回到第一张不会重新播放或改写偏好', async () => {
   await home();
   await play();
@@ -424,10 +692,10 @@ test.skipIf(site.hero.slides.length < 2)(
       const controls = page.locator('.hero-dot:visible, [data-hero-step]:visible');
       expect(await controls.count()).toBe(width > 900 ? site.hero.slides.length : 2);
       const clear = await controls.evaluateAll((buttons) => {
-        const obstacles = [...document.querySelectorAll('.player-toggle, .player-hint')].map((el) =>
-          el.getBoundingClientRect(),
-        );
-        if (obstacles.length !== 2 || obstacles.some((b) => !b.width || !b.height)) return false;
+        const obstacles = [
+          ...document.querySelectorAll('.player-quick, .player-toggle, .player-hint'),
+        ].map((el) => el.getBoundingClientRect());
+        if (obstacles.length !== 3 || obstacles.some((b) => !b.width || !b.height)) return false;
         return buttons.every((button) => {
           const r = button.getBoundingClientRect();
           return (
@@ -872,13 +1140,17 @@ test.skipIf(!multiPhotoAlbum)('沉浸看图 · Tab 恢复工具栏，播放器�
   await page.keyboard.press('Shift+Tab');
   expect(await page.locator('.player-toggle:focus').count()).toBe(1);
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => Number.isFinite(document.querySelector('audio')?.duration));
+  expect(await page.locator('audio').getAttribute('src')).toBeNull();
   await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  expect(await page.locator('[data-prev]:focus').count()).toBe(1);
   await page.keyboard.press('Tab');
   expect(await page.locator('[data-play]:focus').count()).toBe(1);
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0);
   const before = await page.evaluate(() => window.pswp?.currIndex);
+  await page.keyboard.press('Tab');
+  expect(await page.locator('[data-next]:focus').count()).toBe(1);
   await page.keyboard.press('Tab');
   await page.keyboard.press('ArrowRight');
   expect(await page.evaluate(() => window.pswp?.currIndex)).toBe(before);
@@ -2470,14 +2742,14 @@ for (const motion of ['reduce', 'no-preference'] as const) {
             await new Promise(requestAnimationFrame);
             const nodes = [
               ...document.querySelectorAll<HTMLElement>(
-                '.pswp button, .pswp__counter, .pswp__caption, .calendar-share, .pswp__info, .player-toggle, .player-hint',
+                '.pswp button, .pswp__counter, .pswp__caption, .calendar-share, .pswp__info, .player-quick, .player-toggle, .player-hint',
               ),
             ].filter((el) => el.getClientRects().length);
             const errors: string[] = [];
             const info = document.querySelector<HTMLElement>('.pswp__info:not([hidden])');
             if (info && (info.clientWidth < info.scrollWidth || info.clientHeight < 44))
               errors.push('信息区溢出或无法阅读');
-            if (nodes.length !== 11) errors.push('缺少预期控件');
+            if (nodes.length !== 12) errors.push('缺少预期控件');
             for (const [i, node] of nodes.entries()) {
               const r = node.getBoundingClientRect();
               const name = node.className;
@@ -2644,7 +2916,9 @@ test.skipIf(dated.filter((row) => row.date === busiest).length < 8 || !audioMani
     await page.locator('#day-photos a').first().click();
     await waitForViewer();
     await page.locator('.player-toggle').click();
-    await page.waitForFunction(() => Number.isFinite(document.querySelector('audio')?.duration));
+    await page.locator('[data-play]').click();
+    await waitForMusic();
+    await page.locator('[data-play]').click();
     const time = () => page.evaluate(() => document.querySelector('audio')?.currentTime ?? 0);
     const start = await time();
     await page.locator('[data-progress]').press('ArrowRight');

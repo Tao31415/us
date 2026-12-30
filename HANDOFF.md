@@ -1,3 +1,36 @@
+# 音乐按钮和自动播放优化交接（2026-12-29）
+
+## 1. 当前总目标与验收标准
+
+完成音乐播放器前三阶段，保证首次恢复可靠、播放和暂停可直接操作、关闭自动播放零音频请求、刷新续播和跨页连续。前三阶段已通过本地验收，尚未提交、推送或部署。下方原 PhotoSwipe 交接完整保留，属于另一项任务。
+
+## 2. 已完成改动清单
+
+- `docs/music-player-improvements.md`、`README.md` 记录问题、阶段、决策、使用说明和双引擎验证。
+- `src/components/MusicPlayer.astro`、`src/styles/global.css` 增加独立唱片和歌单按钮、进度环、加载和错误反馈、上一首、44px 操作区域及灯箱避让。
+- `src/scripts/music-player.ts` 的 `initMusicPlayer`、`setState`、`play`、`togglePlayback`、`seekTo`、`revealTrack` 处理点击恢复、请求失效、按需加载、定位、跨页和状态同步。
+- `src/scripts/player-preferences.ts` 的 `resolvePlayerPrefs`、`readPlayerPrefs`、`savePlayerPrefs` 处理稳定 ID、旧下标、进度和受限存储。
+- `tests/player-preferences.test.ts`、`tests/browser.e2e.ts` 新增偏好和真实操作测试，包含 `blockedPlayer`、`waitForMusic` 和按需加载检查。本文件新增本节。
+
+## 3. 已运行验证与真实结果
+
+- `bun run format`、`bun run format:check`、`bun run check`、`git diff --check` 通过。Biome 有两条原配置迁移信息，Astro 0 错误和警告。
+- `MEDIA_DIR='' bun run test:all` 通过 53 项基础测试、7 页构建、9 项产物检查和 121 项 Chromium 测试。
+- `PLAYWRIGHT_BROWSERS_PATH=/tmp/us-playwright TEST_WEBKIT=1 bun run test:e2e` 121 项通过。双引擎各 25 项专项也通过。独立上下文不改写 play 方法时，两引擎首次轻触背景均播放，关闭偏好均为零音频请求。
+- 当前无失败。中途 WebKit 慢网和两项 Chromium 相册用例曾报 `TimeoutError: goto: Timeout 7000ms exceeded.`。慢网改为 DOM 绑定后操作，后两项单独复测与全量重跑通过。
+
+## 4. 未完成事项与下一步第一条指令
+
+1. 先运行 `git status --short --branch`，阅读 `docs/music-player-improvements.md`。前三阶段已完成，不重复实现。没有收到发布指令。
+2. 可选真机复核 iOS Safari 和 Android Chrome 上的触屏、切后台和耳机中断。第四阶段仅是备选方案，等用户指定范围。
+3. 如果用户要接续旧的 PhotoSwipe 工作，按下方原记录处理。
+
+## 5. 关键约束与已排雷结论
+
+只用 Bun、Biome 和本地媒体，勿动原始照片音频，代码改动不能使用 `make deploy`。保留 `transition:persist` 和灯箱焦点顺序。触屏的 pointerdown 可能早于激活，禁止全局按键触发音乐。模拟首次拒绝时只拦第一次请求，避免覆盖刷新后已保存的偏好。慢网拦截不要等待整个页面 load。
+
+---
+
 # PhotoSwipe 第四阶段 07 交接（2026-12-29）
 
 ## 1. 当前总目标与验收标准
